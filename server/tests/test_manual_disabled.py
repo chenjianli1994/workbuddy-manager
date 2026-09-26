@@ -310,6 +310,65 @@ class FrontendContractTest(unittest.TestCase):
         src = self._read('web/app/(main)/dashboard/page.tsx')
         self.assertIn('manualDisabled: 0', src)
 
+    def test_accounts_page_has_a_scheduling_switch(self) -> None:
+        """「参与调度」是一个开关，不再是一个按钮。
+
+        开关表达的是**状态**（开 / 关），按钮表达的是**动作**（停用 / 启用）：
+        用户要看的是「这个号现在参不参与」，而按钮只在点了之后才知道当前状态。
+        所以这条契约不只是外观——判据必须落在 `a.disabled_by_panel` 与
+        `a.manual_disabled` 两个真实状态位，而不是某个局部变量。
+        """
+        src = self._read('web/app/(main)/accounts/page.tsx')
+        self.assertIn("import {Switch} from '@/components/ui/switch';", src)
+        self.assertIn('function renderScheduling(', src)
+        # 开关的初值来自两个状态位（两种停用都要算「关」）
+        self.assertIn('const on = !(renamed || viaBit);', src)
+        # 拨动 = 调既有的停用/启用接口，传的是**目标状态**的取反
+        self.assertIn('accountApi.setDisabled(a.file, !next)', src)
+
+    def test_uid_column_is_hidden(self) -> None:
+        """UID 列已从表格撤掉（用户要求：列表不再显示 UID）。
+
+        钉住的是「列头与单元格都不再有它」：只删表头会留下一列没有名字的
+        乱码似的 UUID，比原来更难读。
+        """
+        src = self._read('web/app/(main)/accounts/page.tsx')
+        self.assertNotIn('>UID</TableHead>', src, 'UID 列头还在')
+        # 表格单元格（`<TableCell ...>{a.uid}</TableCell>`）不该再有
+        self.assertNotIn('{a.uid}</TableCell>', src, '表格里还在渲染 uid')
+        # 桌面表格的列头数量与移动端卡片是两套渲染，列头里不能有 UID
+        head = src[src.index('<TableHeader>'):src.index('</TableHeader>')]
+        self.assertNotIn('UID', head)
+
+    def test_scheduling_column_header_exists(self) -> None:
+        src = self._read('web/app/(main)/accounts/page.tsx')
+        self.assertIn("t('accounts.colScheduling')", src)
+
+    def test_scheduling_keys_exist_in_all_locales(self) -> None:
+        """开关的文案（含三种悬停说明）五套语言都要有，缺一条界面就露键名。"""
+        base = ROOT / 'web/lib/i18n/locales'
+        keys = ('colScheduling', 'schedulingSwitch', 'schedulingOnTitle',
+                'schedulingOffTitle', 'schedulingOffRenamedTitle')
+        for f in sorted(base.glob('*.json')):
+            data = json.loads(f.read_text(encoding='utf-8'))
+            acct = data.get('accounts', {})
+            for key in keys:
+                self.assertIn(key, acct, f'{f.name} 缺 {key}')
+                self.assertTrue(str(acct[key]).strip(), f'{f.name} 的 {key} 是空的')
+
+    def test_disabled_titles_are_gone_everywhere(self) -> None:
+        """被开关取代的两个按钮提示语要**五套语言一起删干净**。
+
+        只删源码不删词条的话，字典里会留下没人用的键；而键集一致性由
+        test_web_i18n 守着——某套语言漏删就会让那份守卫报「多出一个键」。
+        这里再单独钉一次，是为了让删除动作本身有据可依。
+        """
+        base = ROOT / 'web/lib/i18n/locales'
+        for f in sorted(base.glob('*.json')):
+            acct = json.loads(f.read_text(encoding='utf-8')).get('accounts', {})
+            for key in ('disableTitle', 'enableTitle'):
+                self.assertNotIn(key, acct, f'{f.name} 里还留着没人用的 {key}')
+
     def test_all_locales_define_the_keys(self) -> None:
         """五个语言都要有这两条文案（缺一条会在界面上显示成 key 本身）。"""
         base = ROOT / 'web/lib/i18n/locales'

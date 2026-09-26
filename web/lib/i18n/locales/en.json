@@ -346,10 +346,8 @@
     "badgeDisabled": "● Disabled",
     "badgeDisabledByPanel": "● Paused",
     "badgeManualDisabled": "● Paused",
-    "badgeDisabledByPanelTitle": "You paused this account here: the upstream will not load it, so it is never selected. Press \"Enable\" to restore it anytime (credentials are kept).",
-    "badgeManualDisabledTitle": "You disabled this account upstream: it will not be picked for traffic, but it stays in the pool — check-in, token keep-alive and other jobs keep running, and its credentials and credits stay live. Click \"Enable\" on the right to resume at any time.",
-    "disableTitle": "Pause this account (never selected upstream; reversible)",
-    "enableTitle": "Enable this account (selected upstream again)",
+    "badgeDisabledByPanelTitle": "You paused this account here: the upstream will not load it, so it is never selected. Turn the Scheduling switch back on to restore it (credentials are kept).",
+    "badgeManualDisabledTitle": "You stopped this account from being scheduled: it is not picked for traffic, but it stays in the pool — check-in, token keep-alive and other jobs keep running, and its credentials and credits stay live. Turn the Scheduling switch back on to resume.",
     "disabled": "Account paused",
     "manualDisabled": "Account paused (no longer picked for traffic; check-in and keep-alive continue)",
     "enabled": "Account enabled",
@@ -401,7 +399,12 @@
     "deleted": "Deleted",
     "movedTo": "Check-in results and upstream task logs moved to",
     "badgeDegraded": "● Degraded (consecutive failures)",
-    "degradedReason": "Temporarily removed from the account pool after {n} consecutive failures; it recovers automatically. If this keeps happening, check whether the account's token has expired (re-login required)"
+    "degradedReason": "Temporarily removed from the account pool after {n} consecutive failures; it recovers automatically. If this keeps happening, check whether the account's token has expired (re-login required)",
+    "colScheduling": "Scheduling",
+    "schedulingSwitch": "Scheduling for {name}",
+    "schedulingOnTitle": "Scheduling: this account can be picked for new conversations. Turning it off stops new traffic (check-in, token keep-alive and travel keep running)",
+    "schedulingOffTitle": "Not scheduled: never picked for new conversations; check-in, token keep-alive and travel keep running. Turn on to resume",
+    "schedulingOffRenamedTitle": "Paused (this deployment uses the fallback path): the account left the pool, so scheduled jobs stopped too. Turn on to restore"
   },
   "keys": {
     "title": "API keys",
@@ -1373,15 +1376,15 @@
     "会话失效": "Session expired",
     "-> 生效": "-> registered",
     "账号管理接口": "Account management API",
-    "账号页的「临时停用」走哪条路。**开启后**上游提供停用接口：停用只摘除转发流量，签到与令牌保活照常执行（积分与凭证保持活跃）；不开启则回退为改文件名，那会让账号完全退出账号池、任务也一并停止。改动后**需重启上游容器**才生效（上游只在启动时读这个开关）。": "Which path the \"pause\" action on the Accounts page takes. **When enabled**, the upstream exposes pause endpoints: pausing only removes the account from traffic, while check-in and token keep-alive keep running (credits and credentials stay alive). When disabled, pausing falls back to renaming the file, which removes the account from the pool entirely and stops its tasks too. **Restart the upstream container** for a change to take effect (the upstream only reads this flag at startup).",
     "启用账号管理接口": "Enable the account management API",
     "仅对**旧版**上游生效：上游 9d1a21b 起已移除该配置、不再限制请求体大小。本网关自身的入站上限由环境变量 WB_GATEWAY_MAX_BODY_MB 控制（默认 32 MB）": "Applies to **older** upstream versions only: the upstream removed this setting in 9d1a21b and no longer limits request body size. This gateway's own inbound limit is controlled by the WB_GATEWAY_MAX_BODY_MB environment variable (default 32 MB)",
     "请求体上限（旧版上游）": "Request body limit (older upstream)",
-    "让「临时停用」只摘除转发流量（签到 / 保活照常、积分与凭证保持活跃）。不开启时停用会回退为「改文件名」，账号会完全退出账号池、任务一并停止。**需重启上游容器生效**；且上游要求 api_key 非空，否则拒绝启动": "Makes \"pause\" remove the account from traffic only (check-in / keep-alive keep running, credits and credentials stay alive). When off, pausing falls back to renaming the file — the account leaves the pool entirely and its tasks stop. **Requires restarting the upstream container**; the upstream also requires a non-empty api_key, otherwise it refuses to start.",
     "刷新积分需要管理员权限": "Refreshing credits requires an administrator account",
     "本机导入未启用。它会把密钥直接写进本机的 cc-switch / ZCode 配置，故默认关闭：请在面板的 .env 里设 WB_LOCAL_IMPORT=1 后重启面板。": "Local import is disabled. It writes the key straight into this machine's cc-switch / ZCode config, so it is off by default: set WB_LOCAL_IMPORT=1 in the panel's .env and restart the panel.",
     "本机导入只允许从面板所在的机器访问（请用 http://127.0.0.1:<面板端口> 打开面板）。远程部署请改用「导出配置」手动导入——在服务器上写 cc-switch / ZCode 的配置不会影响你本机的客户端。": "Local import is only allowed from the machine running the panel (open the panel at http://127.0.0.1:<panel port>). For remote deployments, use “Export config” and import manually — writing cc-switch / ZCode config on the server has no effect on your own machine.",
-    "该接口不接受 API Token，请用会话登录后操作": "This endpoint does not accept API Tokens — sign in with a browser session to use it"
+    "该接口不接受 API Token，请用会话登录后操作": "This endpoint does not accept API Tokens — sign in with a browser session to use it",
+    "让「参与调度」开关只摘除转发流量（签到 / 保活照常、积分与凭证保持活跃）。不开启时关闭调度会回退为「改文件名」，账号会完全退出账号池、任务一并停止。**需重启上游容器生效**；且上游要求 api_key 非空，否则拒绝启动": "Makes the \"Scheduling\" switch remove the account from traffic only (check-in / keep-alive keep running, credits and credentials stay live). With it off, turning scheduling off falls back to renaming the file, which takes the account fully out of the pool and stops its jobs. **Requires an upstream container restart**; the upstream also refuses to start with an empty api_key",
+    "账号页的「参与调度」开关走哪条路。**开启后**上游提供停用接口：关闭调度只摘除转发流量，签到与令牌保活照常执行（积分与凭证保持活跃）；不开启则回退为改文件名，那会让账号完全退出账号池、任务也一并停止。改动后**需重启上游容器**才生效（上游只在启动时读这个开关）。": "Which path the \"Scheduling\" switch on the Accounts page takes. **When enabled**, the upstream provides a disable endpoint: turning scheduling off only removes the account from traffic, while check-in and token keep-alive keep running (credits and credentials stay live). With it off, the panel falls back to renaming the file, which takes the account fully out of the pool and stops its jobs too. A change **requires an upstream container restart** (the upstream reads this switch only at startup)."
   },
   "redPacket": {
     "title": "Red packets",

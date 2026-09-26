@@ -108,12 +108,14 @@ upstream repo is gone, and its source is now maintained here.
   countdown (e.g. `300 · expires in 8 days`, colour-coded by urgency); hover for every
   package's amount, exact expiry time and the total. The dashboard credit card also flags
   the nearest expiry and its amount, so credits don't quietly go to waste
-- **Temporary disable** — when an account is dragging the pool down, take it out instead of
-  deleting it (deleting loses the credentials and forces a re-scan). While disabled it is
-  **never picked for chat traffic, but check-in and token keep-alive keep running**, so its
-  credits and credentials stay alive and you can bring it back at any time. On older
-  upstream versions the panel falls back to fully removing the account from the pool and
-  says so in the message
+- **Scheduling switch** — one switch per account: turning it off means the account is
+  **never picked for new conversations** (the upstream takes it out of selection) while
+  **check-in, token keep-alive and travel keep running**, so credits and credentials stay
+  alive and you can flip it back at any time. Better than deleting an account that drags
+  the pool down (deleting loses the credentials and forces a re-scan). On older upstream
+  versions (admin interface off) the panel falls back to fully removing the account from
+  the pool — scheduled jobs stop too — and the message says which path was used; the
+  status column distinguishes the two kinds of pause as well
 - **Credit change ledger** — every channel that increases the balance is recorded. The
   upstream only logs travel rewards; check-in and activity reports log nothing, so we
   compare balances after each credit query and record any increase
@@ -671,6 +673,11 @@ exported by tools such as `auto_take` works). The import only writes credentials
 account directory and lets the upstream load them — it does **not** check in or claim trials
 on your behalf. If one entry in a file is unusable, the dialog tells you which entry and what
 is missing, while the rest are imported normally.
+
+Every account row has a **Scheduling** switch. Turn it off and the account stops taking new
+conversations (the upstream skips it when picking), while check-in, token keep-alive and
+travel keep running — use this when an account should rest for a while, instead of deleting
+it.
 
 ### 2. Distribute a key
 

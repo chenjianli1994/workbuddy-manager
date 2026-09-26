@@ -322,10 +322,8 @@
     "badgeDisabled": "● 已禁用",
     "badgeDisabledByPanel": "● 已停用",
     "badgeManualDisabled": "● 已停用",
-    "badgeDisabledByPanelTitle": "你已在本面板临时停用该账号：上游不会加载它、不会被选中。点右侧的「启用」可随时恢复（凭证不会丢失）。",
-    "badgeManualDisabledTitle": "你已在上游停用该账号：它不会被选中转发，但仍在账号池里——签到、Token 保活等任务照常执行，积分与凭证都是活的。点右侧的「启用」可随时恢复。",
-    "disableTitle": "临时停用该账号（不会被上游选中，可随时恢复）",
-    "enableTitle": "启用该账号（恢复被上游选中）",
+    "badgeDisabledByPanelTitle": "你已临时停用该账号：上游不会加载它、不会被选中。打开「参与调度」开关即可恢复（凭证不会丢失）。",
+    "badgeManualDisabledTitle": "你已停止该账号参与调度：它不会被选中转发，但仍在账号池里——签到、Token 保活等任务照常执行，积分与凭证都是活的。打开「参与调度」开关即可恢复。",
     "disabled": "已停用该账号",
     "manualDisabled": "已停用该账号（不再被选中转发；签到与保活照常）",
     "enabled": "已启用该账号",
@@ -377,7 +375,12 @@
     "deleted": "已删除",
     "movedTo": "签到结果与上游自动任务记录已移至",
     "badgeDegraded": "● 连败降权",
-    "degradedReason": "连续 {n} 次失败后已被临时移出账号池，稍后会自动恢复。若反复出现，请检查该账号的令牌是否失效（需要重新登录）"
+    "degradedReason": "连续 {n} 次失败后已被临时移出账号池，稍后会自动恢复。若反复出现，请检查该账号的令牌是否失效（需要重新登录）",
+    "colScheduling": "参与调度",
+    "schedulingSwitch": "参与调度 {name}",
+    "schedulingOnTitle": "参与调度：这个号会被选中处理新对话。关掉后不再接新对话请求（签到、令牌保活与旅行等任务照常执行）",
+    "schedulingOffTitle": "已停止参与调度：不会被选中处理新对话；签到、令牌保活与旅行等任务照常执行。打开即恢复接活",
+    "schedulingOffRenamedTitle": "已停用（本部署用的是回退方式）：账号已退出账号池，签到等任务也一并停止。打开可恢复"
   },
   "keys": {
     "title": "API 密钥",

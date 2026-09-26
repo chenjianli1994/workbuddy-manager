@@ -6,8 +6,6 @@ import {
   Gift,
   Zap,
   KeyRound,
-  Pause,
-  Play,
   Trash2,
   Plus,
   Users,
@@ -46,6 +44,7 @@ import {realmLabel, useRealm} from '@/lib/realm-context';
 import {useT} from '@/lib/i18n/provider';
 import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
+import {Switch} from '@/components/ui/switch';
 import {
   Table,
   TableBody,
@@ -586,6 +585,52 @@ export default function AccountsPage() {
     );
   }
 
+  /**
+   * 「参与调度」开关（issue #45 / #21 的界面化）。
+   *
+   * 关掉 = 上游把这个号从**选号范围**里摘掉：新对话不再落到它头上，而签到 /
+   * 令牌保活 / 猫猫旅行等任务照常执行（上游 `manual_disabled` 状态位，语义就是
+   * 「对话流量摘除」而非「账号冻结」）。这正是「先别让它接活」想要的效果，
+   * 也与删除（凭证没了）和改名停用（整个号退出账号池、任务也停）都不同。
+   *
+   * 上游没开管理接口时会退回**改名**（本面板的旧实现），那条路上任务会一起停；
+   * 悬停文案按实际机制分开写，不把两种代价说成一样。
+   *
+   * 状态列已经分别标注了两种停用的差别（还在池里 vs 已退出池），这里只负责拨开关。
+   */
+  function renderScheduling(a: Account) {
+    const busy = busyFile === a.file;
+    const renamed = a.disabled_by_panel === true;   // 改名停用（回退路径）
+    const viaBit = a.manual_disabled === true;      // 上游状态位停用
+    const on = !(renamed || viaBit);
+    return (
+      <Switch
+        checked={on}
+        disabled={busy || !isAdmin}
+        // 开启态用绿色（与状态列的「在线」同一个色系），关掉后回到中性灰：
+        // 「参与调度」是运行态，绿/灰比主题默认的黑白更一眼可辨。
+        className="data-[state=checked]:bg-emerald-600 dark:data-[state=checked]:bg-emerald-500"
+        aria-label={t('accounts.schedulingSwitch', {name: a.nickname || a.uid})}
+        title={
+          on
+            ? t('accounts.schedulingOnTitle')
+            : renamed
+              ? t('accounts.schedulingOffRenamedTitle')
+              : t('accounts.schedulingOffTitle')
+        }
+        onCheckedChange={(next) =>
+          run(
+            a.file,
+            () => accountApi.setDisabled(a.file, !next),
+            // 文案如实反映用的是哪种机制：状态位停用后任务照常，改名停用则全停。
+            next ? t('accounts.enabled')
+                 : (viaBit ? t('accounts.manualDisabled') : t('accounts.disabled')),
+          )
+        }
+      />
+    );
+  }
+
   /** 单账号操作按钮组 */
   function renderActions(a: Account) {
     const busy = busyFile === a.file;
@@ -622,9 +667,9 @@ export default function AccountsPage() {
         >
           <StickyNote className={'h-3.5 w-3.5 ' + (a.note ? 'text-amber-600 dark:text-amber-400' : '')} />
         </Button>
-        {/* 临时停用 / 启用（issue #21、#45）。放在最前：它是最轻的「止血」动作——
-            某个号在拖后腿（一直失败、触发风控）时，先停用它比删掉更合适
-            （删除会丢凭证、只能重新扫码；停用是可逆的）。 */}
+        {/* 签到按钮的可见条件把「改名停用」的账号排除在外：那种账号已完全退出
+            账号池，签到等任务也停了，留着按钮只会让人以为还能签到。状态位停用
+            则相反——任务照常正是它的意义，所以 (off || viaBit) 里给它留了出口。 */}
         {(!off || viaBit) && canCheckin && (
           <Button
             variant="ghost"
@@ -699,25 +744,6 @@ export default function AccountsPage() {
             }
           />
         )}
-        <Button
-          variant="ghost"
-          size="icon"
-          className={
-            'h-7 w-7 rounded-md ' +
-            (off ? 'text-emerald-600 hover:text-emerald-600' : 'text-amber-600 hover:text-amber-600')
-          }
-          title={off ? t('accounts.enableTitle') : t('accounts.disableTitle')}
-          disabled={busy}
-          onClick={() => run(
-            a.file,
-            () => accountApi.setDisabled(a.file, !off),
-            // 文案如实反映用的是哪种机制：状态位停用后任务照常，改名停用则全停。
-            off ? t('accounts.enabled')
-                : (viaBit ? t('accounts.manualDisabled') : t('accounts.disabled')),
-          )}
-        >
-          {off ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-        </Button>
         <ConfirmDialog
           title={t('accounts.deleteTitle', {name: a.nickname || a.uid})}
           description={t('accounts.deleteDesc')}
@@ -860,7 +886,6 @@ export default function AccountsPage() {
                     >
                       {a.nickname || t('accounts.unnamed')}
                     </div>
-                    <div className="truncate font-mono text-[10px] text-muted-foreground">{a.uid}</div>
                     {a.note ? (
                       <div className="truncate text-[10px] text-muted-foreground" title={a.note}>
                         {t('accounts.noteLabel')}{a.note}
@@ -882,7 +907,17 @@ export default function AccountsPage() {
                 {renderExpiry(a)}
               </div>
 
-              {isAdmin && renderActions(a)}
+              {isAdmin && (
+                <div className="flex items-center justify-between gap-2">
+                  {/* 不用 <label> 包开关：Radix 的开关本身就是 button（可被 label
+                      关联），点它时 label 会再把点击转发一次，存在双重触发的风险 */}
+                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                    {renderScheduling(a)}
+                    {t('accounts.colScheduling')}
+                  </div>
+                  {renderActions(a)}
+                </div>
+              )}
             </div>
           ))}
           {!visible.length && !loading && (
@@ -899,7 +934,7 @@ export default function AccountsPage() {
           <TableHeader>
             <TableRow className="border-b border-border/60 hover:bg-transparent">
               <TableHead className="pl-4 text-[11px] text-muted-foreground">{t('accounts.colNickname')}</TableHead>
-              <TableHead className="text-[11px] text-muted-foreground">UID</TableHead>
+              <TableHead className="text-[11px] text-muted-foreground">{t('accounts.colScheduling')}</TableHead>
               <TableHead className="text-[11px] text-muted-foreground">{t('accounts.colStatus')}</TableHead>
               <TableHead className="text-[11px] text-muted-foreground">{t('metric.credits')}</TableHead>
               <TableHead className="text-[11px] text-muted-foreground">{t('accounts.colExpiry')}</TableHead>
@@ -935,7 +970,7 @@ export default function AccountsPage() {
                     </Badge>
                   </div>
                 </TableCell>
-                <TableCell className="font-mono text-xs text-muted-foreground">{a.uid}</TableCell>
+                <TableCell>{renderScheduling(a)}</TableCell>
                 <TableCell>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {renderStatus(a)}
