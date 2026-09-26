@@ -80,6 +80,10 @@ upstream repo is gone, and its source is now maintained here.
 ### Account management
 - **QR onboarding** — scan with WeChat / QQ; on success the account is checked in daily,
   written to an auth file, and the upstream container is reloaded
+- **Bulk JSON import** — already have credential files? Pick one or more JSON files exported
+  by tools such as `auto_take` and onboard them at once, no re-scanning. Validity and realm
+  (CN / Global) are inferred from the credential itself, and an import **sends nothing to
+  Tencent** (no check-in, no trial claim); every account in a file is reported individually
 - **Token monitoring** — expiry progress bar with warnings under 1 hour; one-click manual
   check-in, connectivity probe and token refresh
   - The bar also shows a **"last renewed"** timestamp: remaining days get reset by a
@@ -661,6 +665,13 @@ The full list is in [`.env.example`](.env.example).
 Sign in, open **Accounts**, click **Add account** in the top right, scan with WeChat / QQ.
 On success the account is checked in, written to disk and the upstream container reloads.
 
+If you already have credential files, there is no need to scan again: click **Import accounts**
+on the Accounts page and pick one or more `.json` files (the array or single-object shape
+exported by tools such as `auto_take` works). The import only writes credentials into the
+account directory and lets the upstream load them — it does **not** check in or claim trials
+on your behalf. If one entry in a file is unusable, the dialog tells you which entry and what
+is missing, while the rest are imported normally.
+
 ### 2. Distribute a key
 
 Open **Keys**, click **New key** and configure as needed:
@@ -791,6 +802,7 @@ Check Settings → Available models for the live list. Commonly (all with a 1310
 | `POST` | `/api/login` `/api/logout` | none | Sign in / out |
 | `GET` | `/api/accounts` | session | Account list |
 | `POST` | `/api/auth/start` `/api/auth/poll` | admin | QR authorisation flow |
+| `POST` | `/api/accounts/import` | admin | Import existing credentials from JSON files (no check-in / trial) |
 | `POST` | `/api/accounts/{file}/checkin` `/test` `/refresh` | admin | Check-in / probe / refresh |
 | `DELETE` | `/api/accounts/{file}` | admin | Delete an account |
 | `GET/POST/PATCH/DELETE` | `/api/keys[/{id}]` | session / admin | Key management (handed to downstream callers) |

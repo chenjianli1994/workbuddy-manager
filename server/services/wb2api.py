@@ -53,24 +53,44 @@ def read_account_file(filename: str) -> dict:
     return json.loads(_safe_file(filename).read_text(encoding='utf-8'))
 
 
+def jwt_claims(access_token: str) -> dict:
+    """解出 accessToken（JWT）的**载荷**（含 iat / exp / iss），解不出返回 {}。
+
+    纯本地 base64 解码，不发网络请求、**不验签**（验签要腾讯的 JWKS，而凭证是否
+    有效由上游用真实请求判定）。两处用它：
+
+      · 本模块的 `_jwt_times`：账号列表的有效期进度条要 (iat, exp)；
+      · `acctimport`：导入外部凭证时要 exp（推断 expiresAt）与 iss（判发证站，
+        决定 realm / domain）。
+
+    正因为第二个调用方存在才抽出来：同一件事各写一份 base64+json 解码，
+    迟早在补齐 padding 这种细节上对不齐。
+    """
+    try:
+        parts = (access_token or '').split('.')
+        if len(parts) < 2:
+            return {}
+        payload = parts[1]
+        payload += '=' * (-len(payload) % 4)  # 补齐 base64url padding
+        data = json.loads(base64.urlsafe_b64decode(payload))
+    except Exception:  # noqa: BLE001
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def _jwt_times(access_token: str) -> tuple[int, int] | None:
     """从 accessToken（JWT）里读出 (iat, exp)。解不出返回 None。
 
     纯本地 base64 解码，不发网络请求；仅用于展示，绝不参与鉴权判断。
     """
+    data = jwt_claims(access_token)
     try:
-        parts = (access_token or '').split('.')
-        if len(parts) < 2:
-            return None
-        payload = parts[1]
-        payload += '=' * (-len(payload) % 4)  # 补齐 base64url padding
-        data = json.loads(base64.urlsafe_b64decode(payload))
         iat = int(data.get('iat') or 0)
         exp = int(data.get('exp') or 0)
-        if iat > 0 and exp > iat:
-            return iat, exp
-    except Exception:  # noqa: BLE001
+    except (TypeError, ValueError):
         return None
+    if iat > 0 and exp > iat:
+        return iat, exp
     return None
 
 

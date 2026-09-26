@@ -131,6 +131,41 @@ export interface AccountsResponse {
   pool_available?: boolean;
 }
 
+/** 导入账号：单个账号的落盘结果 */
+export interface ImportedAccount {
+  uid: string;
+  nickname: string;
+  realm: 'cn' | 'global';
+  /** 落盘的账号文件名（`workbuddy-<uid>.json`） */
+  file: string;
+  /** added = 新纳管；updated = 覆盖了同 uid 的既有文件 */
+  status: 'added' | 'updated';
+  /** 不阻断导入、但用户该知道的提示（如 accessToken 已过期，需用「刷新令牌」续期） */
+  warning?: string;
+}
+
+/** 导入账号：单个文件的解析与落盘结果 */
+export interface AccountImportFileResult {
+  name: string;
+  /** 该文件里的账号**全部**写进去才为 true（部分成功时这里为 false，看到 accounts 里的成功项） */
+  ok: boolean;
+  added: number;
+  updated: number;
+  accounts: ImportedAccount[];
+  /** 失败原因，多条用「；」连接；空串 = 无错 */
+  error: string;
+}
+
+export interface AccountImportResult {
+  files: AccountImportFileResult[];
+  total: number;
+  /** 完全成功的文件数 */
+  ok: number;
+  failed: number;
+  added: number;
+  updated: number;
+}
+
 /** 上游为一组账号给出的计数（`/status` 的顶层汇总与 realm_totals 同构） */
 export interface PoolCounts {
   total: number;

@@ -9,6 +9,7 @@ import type {
   CreditExpiry,
   CreditsMeta,
   AccountsResponse,
+  AccountImportResult,
   ApiKey,
   ClaimInfo,
   CreatedRedPacket,
@@ -229,6 +230,16 @@ export const accountApi = {
       {note},
     ),
   restart: () => post<{ok: boolean; message: string}>('/api/restart'),
+
+  /**
+   * 从 JSON 文件导入账号（面板「导入账号」）。
+   *
+   * 文件内容在浏览器里读成文本后随 body 提交：格式判断、有效期推断、版本（realm）
+   * 判定都只有服务端一份实现（`server/services/acctimport.py`），前端不维护第二套
+   * 「什么算合法账号」的规则 —— 两边各写一份的话，迟早在某个字段上对不上。
+   */
+  importFiles: (files: {name: string; content: string}[]) =>
+    post<AccountImportResult>('/api/accounts/import', {files}),
 
   /* ── 成长任务一键执行（issue #19）─────────────────────
    * 调用上游自带的 scripts/task_runner.py。full（点亮）会伪造活跃上报，

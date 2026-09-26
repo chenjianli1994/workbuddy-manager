@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Sparkles,
   StickyNote,
+  Upload,
 } from 'lucide-react';
 import {useHeartbeat} from '@/lib/use-heartbeat';
 import {notify} from '@/lib/toast';
@@ -36,6 +37,7 @@ import {PageHeader} from '@/components/common/layout/PageHeader';
 import {EmptyState} from '@/components/common/layout/EmptyState';
 import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
 import {AddAccountDialog} from '@/components/common/accounts/AddAccountDialog';
+import {ImportAccountsDialog} from '@/components/common/accounts/ImportAccountsDialog';
 import {CreditCountdown} from '@/components/common/accounts/CreditCountdown';
 import {AccountNoteDialog} from '@/components/common/accounts/AccountNoteDialog';
 import {AccountTaskDialog} from '@/components/common/accounts/AccountTaskDialog';
@@ -61,6 +63,8 @@ export default function AccountsPage() {
   const [upstream, setUpstream] = useState<UpstreamStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
+  // JSON 文件导入账号（见 components/common/accounts/ImportAccountsDialog）
+  const [importOpen, setImportOpen] = useState(false);
   // 备注编辑（issue #67）：记的是**哪个账号**而不是布尔——弹窗要以该账号当前的
   // 备注为初值，否则会拿上一个账号的内容去保存。
   const [noteTarget, setNoteTarget] = useState<Account | null>(null);
@@ -818,6 +822,18 @@ export default function AccountsPage() {
               </Button>
             )}
             {isAdmin && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="rounded-full"
+                onClick={() => setImportOpen(true)}
+                title={t('accounts.importTitle')}
+              >
+                <Upload />
+                <span className="hidden sm:inline">{t('accounts.importAccounts')}</span>
+              </Button>
+            )}
+            {isAdmin && (
               <Button size="sm" className="rounded-full" onClick={() => setAddOpen(true)}>
                 <Plus />
                 {t('accounts.addAccount')}
@@ -965,6 +981,7 @@ export default function AccountsPage() {
       </div>
 
       <AddAccountDialog open={addOpen} onOpenChange={setAddOpen} onSuccess={load} />
+      <ImportAccountsDialog open={importOpen} onOpenChange={setImportOpen} onSuccess={load} />
       <AccountNoteDialog
         account={noteTarget}
         open={noteTarget !== null}

@@ -9,7 +9,8 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 
 from .. import config, db, security
 from ..services import (
-    credits as creditsvc, modelcatalog, reload, tasklog, taskrun, tencent, wb2api,
+    acctimport, credits as creditsvc, modelcatalog, reload, tasklog, taskrun,
+    tencent, wb2api,
 )
 from ..services.realm import realm_of, supports_checkin
 
@@ -318,6 +319,36 @@ def _load(filename: str) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail='账号文件不存在') from exc
+
+
+@router.post('/accounts/import')
+async def accounts_import(
+    body: dict = Body(...),
+    user: dict = Depends(security.require_admin),
+) -> dict:
+    """从 JSON 文件导入账号（面板「导入账号」）。
+
+    与扫码添加的区别：凭证本来就存在，这里只做「纳管」——解析、归一化、落盘，
+    **不**向腾讯发任何请求（不签到、不领 trial、不做地区注册）。那些动作要么由
+    上游调度器按计划执行（签到），要么只对刚授权的新号有意义（trial / 地区注册）；
+    在一个「导入既有凭证」的动作里顺手替用户触发它们，等于把副作用藏进一个看起来
+    只是在读文件的操作（用户的账号可能同时还在别的网关里跑）。
+
+    文件内容由前端读成文本随 body 提交：格式判断、有效期推断、realm 判定都只有
+    `services/acctimport` 一份实现，前端不重复维护一套「什么算合法账号」的规则。
+    """
+    try:
+        result = acctimport.import_files(body.get('files'))
+    except acctimport.ImportRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # 与扫码路径同样的收尾：积分缓存作废（新账号的余额不能沿用同名 uid 的旧快照），
+    # 并让上游加载新文件（新版热加载、旧版重启，见 reload 模块的说明）。
+    for item in result['files']:
+        for account in item['accounts']:
+            creditsvc.invalidate(account['uid'])
+            reload.request_reload_or_restart(account['uid'])
+    return result
 
 
 @router.post('/accounts/{filename}/checkin')
