@@ -345,7 +345,6 @@
     "modelLimitTitle": "다음 모델은 일시적으로 사용할 수 없습니다(계정은 온라인이며 다른 모델은 사용 가능):",
     "modelLimitBadge": "모델 제한 {models}",
     "modelLimited": "제한 중",
-    "modelLimitUntil": "{at}경 복구 예상",
     "modelMissing": "이 계정에는 이 모델이 없습니다",
     "creditsNoneTitle": "업스트림이 아직 이 계정의 크레딧을 반환하지 않았습니다 (방금 추가했거나 업스트림에 연결할 수 없음)",
     "snapshot": "업스트림 스냅샷",
@@ -380,7 +379,10 @@
     "schedulingSwitch": "{name} 스케줄 참여",
     "schedulingOnTitle": "스케줄 참여 중: 새 대화에서 이 계정이 선택됩니다. 끄면 새 대화에 쓰이지 않습니다(출석 체크·토큰 유지·여행 작업은 그대로 실행)",
     "schedulingOffTitle": "스케줄 참여 중지: 새 대화에 선택되지 않습니다. 출석 체크·토큰 유지·여행 작업은 그대로 실행됩니다. 켜면 재개",
-    "schedulingOffRenamedTitle": "중지됨(이 환경의 대체 방식): 계정이 풀에서 빠져 정기 작업도 멈췄습니다. 켜면 복구됩니다"
+    "schedulingOffRenamedTitle": "중지됨(이 환경의 대체 방식): 계정이 풀에서 빠져 정기 작업도 멈췄습니다. 켜면 복구됩니다",
+    "modelLimitReset": "Tencent 재설정까지 {left}",
+    "modelLimitRetry": "로컬 재시도까지 {left}",
+    "modelLimitBadgeEta": "{left} 후 해제"
   },
   "keys": {
     "title": "API 키",

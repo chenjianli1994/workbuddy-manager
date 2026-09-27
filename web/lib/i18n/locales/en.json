@@ -369,7 +369,6 @@
     "modelLimitTitle": "These models are temporarily unavailable (the account is still online; other models work):",
     "modelLimitBadge": "Models limited: {models}",
     "modelLimited": "rate limited",
-    "modelLimitUntil": "expected back at {at}",
     "modelMissing": "this account does not have this model",
     "creditsNoneTitle": "Upstream has not returned credits for this account yet (recently added, or upstream unreachable)",
     "snapshot": "Upstream snapshot",
@@ -404,7 +403,10 @@
     "schedulingSwitch": "Scheduling for {name}",
     "schedulingOnTitle": "Scheduling: this account can be picked for new conversations. Turning it off stops new traffic (check-in, token keep-alive and travel keep running)",
     "schedulingOffTitle": "Not scheduled: never picked for new conversations; check-in, token keep-alive and travel keep running. Turn on to resume",
-    "schedulingOffRenamedTitle": "Paused (this deployment uses the fallback path): the account left the pool, so scheduled jobs stopped too. Turn on to restore"
+    "schedulingOffRenamedTitle": "Paused (this deployment uses the fallback path): the account left the pool, so scheduled jobs stopped too. Turn on to restore",
+    "modelLimitReset": "Tencent resets in {left}",
+    "modelLimitRetry": "local retry in {left}",
+    "modelLimitBadgeEta": "unblocks in {left}"
   },
   "keys": {
     "title": "API keys",

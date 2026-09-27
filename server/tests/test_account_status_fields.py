@@ -310,3 +310,34 @@ class RateLimitedModelsTest(unittest.TestCase):
         seg = seg[:seg.index('\n  }')]
         self.assertIn('if (!limited.length) return null', seg,
                       '没有「无受限模型则不渲染」的保护')
+
+    def test_badge_shows_when_it_unblocks(self) -> None:
+        """徽章要**直接给出**解禁还要等多久（issue：详情藏在悬停里等于没有）。
+
+        上游台账有两个时刻，含义不同，不能只给一个：
+          · `reset_at` —— 腾讯自己说的重置墙钟，这才是**解禁时间**；
+          · `until`    —— 上游本地的冷却截止（= min(官方重置, 记录时刻+软上限)），
+                          到点会重试，腾讯仍在限流则立刻再次受限。
+        只显示 `until` 会让用户以为「到点就好了」，实际上那只是重试时刻。
+        """
+        page = (_ROOT / 'web' / 'app' / '(main)' / 'accounts' / 'page.tsx').read_text(
+            encoding='utf-8')
+        seg = page[page.index('function renderModelLimit'):]
+        seg = seg[:seg.index('\n  }')]
+        self.assertIn('reset_at', seg, '没有用官方重置时刻（那是真正的解禁时间）')
+        self.assertIn('modelLimitBadgeEta', seg, '徽章上没有「还有多久解禁」')
+        self.assertIn('modelLimitReset', seg, '悬停里没说清哪个是官方解禁时间')
+        self.assertIn('modelLimitRetry', seg, '悬停里没区分「本地重试」与「官方解禁」')
+
+    def test_unblock_eta_says_relative_time(self) -> None:
+        """解禁时间用**相对**说法（「1.7 小时后」），不用钟点。
+
+        这两个时刻常常跨夜：写 `03:03` 时用户分不清是今天凌晨还是明天凌晨，
+        而「还要等 3 小时」永远不歧义。
+        """
+        page = (_ROOT / 'web' / 'app' / '(main)' / 'accounts' / 'page.tsx').read_text(
+            encoding='utf-8')
+        seg = page[page.index('function renderModelLimit'):]
+        seg = seg[:seg.index('\n  }')]
+        self.assertIn('fmtRemain', seg, '没用剩余时间格式化（钟点会跨夜歧义）')
+        self.assertNotIn('toLocaleTimeString', seg, '又改回钟点了 —— 会跨夜歧义')

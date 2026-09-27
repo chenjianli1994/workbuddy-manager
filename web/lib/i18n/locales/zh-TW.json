@@ -345,7 +345,6 @@
     "modelLimitTitle": "以下模型暫時無法使用（帳號仍在線，其它模型可用）：",
     "modelLimitBadge": "模型受限 {models}",
     "modelLimited": "限流中",
-    "modelLimitUntil": "預計 {at} 恢復",
     "modelMissing": "該帳號沒有這個模型",
     "creditsNoneTitle": "上游尚未回傳該帳號的積分（可能剛新增，或上游無法連線）",
     "snapshot": "上游快照",
@@ -380,7 +379,10 @@
     "schedulingSwitch": "參與調度 {name}",
     "schedulingOnTitle": "參與調度中：這個號會被選中處理新對話。關掉後不再接新對話請求（簽到、Token 保活與旅行等任務照常執行）",
     "schedulingOffTitle": "已停止參與調度：不會被選中處理新對話；簽到、Token 保活與旅行等任務照常執行。打開即恢復接活",
-    "schedulingOffRenamedTitle": "已停用（本部署採用的是替代方式）：帳號已退出帳號池，簽到等任務也一併停止。打開可恢復"
+    "schedulingOffRenamedTitle": "已停用（本部署採用的是替代方式）：帳號已退出帳號池，簽到等任務也一併停止。打開可恢復",
+    "modelLimitReset": "騰訊重置 {left}後",
+    "modelLimitRetry": "本地 {left}後重試",
+    "modelLimitBadgeEta": "{left}後解禁"
   },
   "keys": {
     "title": "API 金鑰",

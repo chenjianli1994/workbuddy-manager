@@ -345,7 +345,6 @@
     "modelLimitTitle": "以下模型暂时不可用（账号仍在线，其它模型可用）：",
     "modelLimitBadge": "模型受限 {models}",
     "modelLimited": "限流中",
-    "modelLimitUntil": "预计 {at} 恢复",
     "modelMissing": "该账号没有这个模型",
     "creditsNoneTitle": "上游尚未返回该账号的积分（可能是刚添加、或上游不可达）",
     "snapshot": "上游快照",
@@ -380,7 +379,10 @@
     "schedulingSwitch": "参与调度 {name}",
     "schedulingOnTitle": "参与调度：这个号会被选中处理新对话。关掉后不再接新对话请求（签到、令牌保活与旅行等任务照常执行）",
     "schedulingOffTitle": "已停止参与调度：不会被选中处理新对话；签到、令牌保活与旅行等任务照常执行。打开即恢复接活",
-    "schedulingOffRenamedTitle": "已停用（本部署用的是回退方式）：账号已退出账号池，签到等任务也一并停止。打开可恢复"
+    "schedulingOffRenamedTitle": "已停用（本部署用的是回退方式）：账号已退出账号池，签到等任务也一并停止。打开可恢复",
+    "modelLimitReset": "腾讯重置 {left}后",
+    "modelLimitRetry": "本地 {left}后重试",
+    "modelLimitBadgeEta": "{left}后解禁"
   },
   "keys": {
     "title": "API 密钥",

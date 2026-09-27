@@ -448,23 +448,42 @@ export default function AccountsPage() {
    *  —— 有人只能进容器翻 state.json 才知道。
    *
    *  所以它与状态徽章**并列**展示（不是替代）：账号确实可用，只是有模型受限。
-   *  徽章里列具体有哪些模型受限，悬停再给出每个模型的恢复时间——上游台账里
-   *  带权威的重置时刻。 */
+   *  徽章里列具体有哪些模型受限，并挂上**最近的解禁时间**；悬停再逐条给出两个
+   *  时间（腾讯的重置墙钟与本地的重试时刻——它们不是一回事，见下）。
+   */
   function renderModelLimit(a: Account) {
     const limited = rateLimitedModels(a);
     if (!limited.length) return null;
     const sep = t('common.listSeparator');
-    const lines = limited.map((m) => {
-      const until = a.rate_limited_models?.find((x) => x.model === m.model)?.until;
-      const at = until ? new Date(until).toLocaleTimeString() : '';
+    const now = Date.now();
+    // 先把每个受限模型的**两个时刻**算成剩余秒数（只算一次，徽章与悬停共用）：
+    //   reset_at —— 腾讯给的重置墙钟，这才是真正的**解禁时间**；
+    //   until    —— 上游本地的冷却截止（= min(官方重置, 记录时刻 + soft_rate_max)），
+    //               到点会重试；腾讯若仍在限流会立刻再次受限，所以它只是**重试**时刻。
+    // 解析不出或已过期都留 NaN，下面按「没有这个时间」处理（NaN > 0 恒假）。
+    const rows = limited.map((m) => {
+      const entry = a.rate_limited_models?.find((x) => x.model === m.model);
+      return {
+        m,
+        reset: entry?.reset_at
+          ? Math.round((Date.parse(entry.reset_at) - now) / 1000)
+          : NaN,
+        retry: entry?.until
+          ? Math.round((Date.parse(entry.until) - now) / 1000)
+          : NaN,
+      };
+    });
+    const lines = rows.map(({m, reset, retry}) => {
       // 11102（该账号没有这个模型）与 6004（限流）含义不同：前者等多久都不会好，
       // 该换模型；后者等一会儿就恢复。上游的 reason 前缀就是判据。
-      const why = m.reason.startsWith('11102')
-        ? t('accounts.modelMissing')
-        : at
-          ? t('accounts.modelLimitUntil', {at})
-          : t('accounts.modelLimited');
-      return `${m.model} · ${why}`;
+      if (m.reason.startsWith('11102')) return `${m.model} · ${t('accounts.modelMissing')}`;
+      // 用相对说法（「1.7 小时后」）而不是钟点：钟点分不清是今天还是明天，
+      // 而这两个时间常常跨夜。
+      const facts = [
+        reset > 0 ? t('accounts.modelLimitReset', {left: fmtRemain(reset)}) : '',
+        retry > 0 ? t('accounts.modelLimitRetry', {left: fmtRemain(retry)}) : '',
+      ].filter(Boolean);
+      return `${m.model} · ${facts.length ? facts.join(sep) : t('accounts.modelLimited')}`;
     });
     // 徽章里**直接给出模型名**（用户反馈：只知道「有 2 个模型受限」不够用，得知道
     // 是哪些，才能换模型或者告诉调用方避开它们）。名字可能很长（`global:` 前缀的
@@ -475,6 +494,9 @@ export default function AccountsPage() {
     const shown = limited.length > MAX_INLINE
       ? `${names} +${limited.length - MAX_INLINE}`
       : names;
+    // 徽章上再挂「最近解禁时间」（取腾讯重置里最早的那个）：只写「模型受限」时，
+    // 用户还得悬停才知道要等多久——而「现在能不能用、还要等多久」正是此刻要判断的。
+    const resetSecs = rows.map((r) => r.reset).filter((s) => s > 0);
     return (
       <Badge
         variant="secondary"
@@ -482,6 +504,11 @@ export default function AccountsPage() {
         title={[t('accounts.modelLimitTitle'), ...lines].join(String.fromCharCode(10))}
       >
         {t('accounts.modelLimitBadge', {models: shown})}
+        {resetSecs.length > 0 && (
+          <span className="ml-1 opacity-70">
+            {t('accounts.modelLimitBadgeEta', {left: fmtRemain(Math.min(...resetSecs))})}
+          </span>
+        )}
       </Badge>
     );
   }

@@ -345,7 +345,6 @@
     "modelLimitTitle": "以下のモデルは一時的に利用できません（アカウントはオンラインで、他のモデルは利用可能）：",
     "modelLimitBadge": "モデル制限 {models}",
     "modelLimited": "制限中",
-    "modelLimitUntil": "{at} 頃に復旧見込み",
     "modelMissing": "このアカウントにはこのモデルがありません",
     "creditsNoneTitle": "上流がこのアカウントのクレジットをまだ返していません（追加直後、または上流に到達できない可能性）",
     "snapshot": "上流スナップショット",
@@ -380,7 +379,10 @@
     "schedulingSwitch": "{name} のスケジュール参加",
     "schedulingOnTitle": "スケジュール参加中：新しい会話でこのアカウントが選ばれます。オフにすると新規の会話には使われません（チェックイン・トークン保活・旅行などのタスクは通常どおり実行）",
     "schedulingOffTitle": "スケジュール参加を停止中：新しい会話には選ばれません。チェックイン・トークン保活・旅行などのタスクは通常どおり実行されます。オンで再開",
-    "schedulingOffRenamedTitle": "停止中（この環境は代替方式）：アカウントはプールから外れ、定期タスクも停止しています。オンで復帰"
+    "schedulingOffRenamedTitle": "停止中（この環境は代替方式）：アカウントはプールから外れ、定期タスクも停止しています。オンで復帰",
+    "modelLimitReset": "Tencent のリセットまで {left}",
+    "modelLimitRetry": "ローカル再試行まで {left}",
+    "modelLimitBadgeEta": "{left}で解除"
   },
   "keys": {
     "title": "API キー",
