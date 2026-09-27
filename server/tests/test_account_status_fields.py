@@ -341,3 +341,38 @@ class RateLimitedModelsTest(unittest.TestCase):
         seg = seg[:seg.index('\n  }')]
         self.assertIn('fmtRemain', seg, '没用剩余时间格式化（钟点会跨夜歧义）')
         self.assertNotIn('toLocaleTimeString', seg, '又改回钟点了 —— 会跨夜歧义')
+
+class CallsTodayColumnTest(unittest.TestCase):
+    """账号列表的「本日调用」列（用户反馈）。
+
+    余额与「今日 +N」说的是存量与收益，看不出这个号今天被用了多少 ——
+    号一多就会出现「有的号一整天没接活、有的号在扛全部流量」。
+    """
+
+    def _page(self) -> str:
+        return (_ROOT / 'web' / 'app' / '(main)' / 'accounts' / 'page.tsx').read_text(
+            encoding='utf-8')
+
+    def test_column_rendered_in_both_views(self) -> None:
+        """桌面表格与手机卡片都要有（两处是分别渲染的，只加一处等于漏一半）。"""
+        page = self._page()
+        self.assertIn('accounts.colCallsToday', page, '表头缺「本日调用」')
+        # 两处渲染（桌面 / 手机）
+        self.assertGreaterEqual(page.count('{renderCalls(a)}'), 2,
+                                '本日调用只在一处渲染（桌面与手机都要有）')
+
+    def test_reads_the_api_field(self) -> None:
+        """数字来自接口的 calls_today（请求日志里今天落在该账号上的条数）。"""
+        page = self._page()
+        seg = page[page.index('function renderCalls'):]
+        seg = seg[:seg.index('\n  }')]
+        self.assertIn('a.calls_today', seg)
+        self.assertIn('accounts.callsTodayValue', seg, '没有配套的数值文案')
+
+    def test_zero_is_not_hidden(self) -> None:
+        """0 次也要显示：那是「今天没接活」这个结论，藏起来就看不出来了。"""
+        page = self._page()
+        seg = page[page.index('function renderCalls'):]
+        seg = seg[:seg.index('\n  }')]
+        self.assertNotIn('return null', seg, '0 次被整列隐藏了')
+        self.assertIn('callsTodayTitle', seg, '没有说明数字来源与滞后（悬停）')

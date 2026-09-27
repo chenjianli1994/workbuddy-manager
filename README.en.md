@@ -111,6 +111,10 @@ upstream repo is gone, and its source is now maintained here.
   countdown (e.g. `300 · expires in 8 days`, colour-coded by urgency); hover for every
   package's amount, exact expiry time and the total. The dashboard credit card also flags
   the nearest expiry and its amount, so credits don't quietly go to waste
+- **Calls today** — how many calls each account served today (same basis as the request log's
+  Account column). The balance and "today's gain" describe *stock and income*; they don't show how
+  much an account is actually being used, and with a bigger pool some accounts sit idle all day
+  while others carry the traffic. Filled from the upstream log, a few seconds behind
 - **Scheduling switch** — one switch per account: turning it off means the account is
   **never picked for new conversations** (the upstream takes it out of selection) while
   **check-in, token keep-alive and travel keep running**, so credits and credentials stay

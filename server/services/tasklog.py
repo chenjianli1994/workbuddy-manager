@@ -42,7 +42,7 @@ _UID_SHAPE = re.compile(r'^[0-9A-Za-z_-]{6,64}$')
 # 最要命的是 `travel …: claim ok record=… reward=…` 是唯一能拿到旅行积分的日志源，
 # 丢掉它等于积分收益恒显示 0（把「赚到了」显示成「没赚」）。
 #
-# 解析出的 uid 一律**归一化回 uid8**（见 `_normalize_uid`）：界面按 uid 聚合
+# 解析出的 uid 一律**归一化回 uid8**（见 `normalize_uid`）：界面按 uid 聚合
 # 「某账号 N 条记录」，若直接拿 `昵称(uid8)` 当 uid，同一个号会因昵称变化而分裂成
 # 好几个不存在的账号。昵称本身由 `routers/accounts.py` 的 `_nickname_resolver`
 # 从账号表查，不依赖日志里的这一份。
@@ -156,7 +156,7 @@ def _event(ts: int, kind: str, uid: str, level: str, credits: int, message: str)
     }
 
 
-def _normalize_uid(token: str) -> str:
+def normalize_uid(token: str) -> str:
     """把日志里的账号标识归一化成 uid8；不是已知形态则返回空串。
 
     ``昵称(uid8)`` → uid8；纯 uid8 原样返回；其余（含保留字 done / skipped）
@@ -176,7 +176,7 @@ def _normalize_uid(token: str) -> str:
 
 
 def _is_uid(token: str) -> bool:
-    return bool(_normalize_uid(token))
+    return bool(normalize_uid(token))
 
 
 def _classify(rest: str, sev: str | None) -> tuple[int, str]:
@@ -334,7 +334,7 @@ def parse_line(line: str) -> dict | None:
     # 形态 1：任务结果（账号标识必须认得出来）
     m = _TASK_LINE.search(body)
     if m:
-        uid = _normalize_uid(m.group(3))
+        uid = normalize_uid(m.group(3))
         if uid:
             sev, kind = m.group(1), m.group(2)
             rest = m.group(4).strip()
@@ -344,7 +344,7 @@ def parse_line(line: str) -> dict | None:
     # 形态 2：阶段失败（标签后跟阶段名，如 `checkin <标签> refresh: ...`）
     m = _STAGE_LINE.search(body)
     if m:
-        uid = _normalize_uid(m.group(3))
+        uid = normalize_uid(m.group(3))
         if uid:
             sev, kind = m.group(1), m.group(2)
             stage, rest = m.group(4), m.group(5).strip()

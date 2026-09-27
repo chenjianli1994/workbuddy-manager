@@ -56,6 +56,12 @@ _POLL_SECONDS = 15
 # （实测高峰期也就每 15 秒几十条）；读太多只是白白解析。
 _TAIL = 500
 
+# **第一轮**读多深。面板停机期间（或刚部署、刚修好日志读取）错过的请求，
+# 只靠「每 15 秒 × 500 行」永远补不回来 —— 而这个列的数据在界面上是**今天的
+# 累计值**，缺口会一直挂在那儿（表现为数字明显偏小，且没有任何提示）。
+# 启动时深读一次把能补的补上，之后回到常规窗口。
+_STARTUP_TAIL = 5000
+
 # 上游的对话请求行。格式见 workbuddy2api `internal/server/logging.go`：
 #   | #%03d | HH:MM:SS | model | stream/nostream | status | 昵称(uid8) | TTFB= | tok= | ... | total= |
 #
@@ -146,13 +152,13 @@ def _clock_ts(clock: str, now: float | None = None) -> int | None:
     return int(stamp.timestamp())
 
 
-def _collect_once() -> int:
+def _collect_once(tail: int = _TAIL) -> int:
     """读一次上游日志并回填账号。返回回填条数（同步，供 to_thread 调用）。
 
     **读 stdout**：请求表在那里。任务日志走 stderr（tasklog 负责），别弄混 ——
     混了不会报错，只会永远填不上。
     """
-    lines = wb2api.read_container_logs(_TAIL, timestamps=True, stream='out')
+    lines = wb2api.read_container_logs(tail, timestamps=True, stream='out')
     if not lines:
         return 0
     entries = parse_request_lines(lines)
@@ -162,16 +168,19 @@ def _collect_once() -> int:
 
 
 async def _loop() -> None:
+    # 第一轮深读（见 _STARTUP_TAIL），把停机期间错过的请求补上；之后回到常规窗口
+    tail = _STARTUP_TAIL
     while True:
         try:
-            # 读 docker logs 是阻塞调用（subprocess），放线程池里跑——
+            # 读日志文件/docker logs 是阻塞调用（subprocess），放线程池里跑——
             # 直接 await 会把事件循环卡住（网关的转发也在同一个循环上）。
-            filled = await asyncio.to_thread(_collect_once)
+            filled = await asyncio.to_thread(_collect_once, tail)
             if filled:
                 logger.debug('回填账号 %d 条', filled)
         except Exception as exc:  # noqa: BLE001
             # 采集失败只是这一轮没有数据，下一轮继续；不影响任何请求
             logger.warning('账号回填失败（不影响请求）: %s', exc)
+        tail = _TAIL
         await asyncio.sleep(_POLL_SECONDS)
 
 

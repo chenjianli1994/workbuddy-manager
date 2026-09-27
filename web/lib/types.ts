@@ -46,6 +46,14 @@ export interface Account {
    * 已签到态，避免重复点击（详见 server/routers/accounts.py 的 `_today_start`）。
    */
   checkin_today?: number | null;
+  /**
+   * 本日调用次数：今天的网关调用里**实际落在它身上**的次数。
+   *
+   * 账号由上游日志回填（见 server/services/accountlog.py），所以比请求本身
+   * 晚几秒 —— 刚打完的请求可能还没算上。没回填上的请求（account 为空）
+   * 不计入任何账号：把它们摊给谁都算错。
+   */
+  calls_today?: number;
   rate_limited_models?: {
     model: string;
     /** 该模型的冷却截止（已被 soft_rate_max 截断） */

@@ -14,12 +14,15 @@
 """
 from __future__ import annotations
 
+import asyncio
 import datetime
 import json
 import sys
+import time
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -126,6 +129,74 @@ class ParseTest(unittest.TestCase):
         from server.services import accountlog
         line = LINE_CN.replace('6509授(3a3a19b1)', '          -          ')
         self.assertEqual(accountlog.parse_request_lines([line]), [])
+
+
+class RequestCountsByAccountTest(unittest.TestCase):
+    """按账号统计本日调用次数（账号管理页新增的那一列）。
+
+    它建立在「账号列已回填」之上，所以和本文件同一主题：口径错了不会报错，
+    只会显示一个像模像样的数字。
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from server import config, db
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls._orig = config.DB_PATH
+        config.DB_PATH = Path(cls._tmp.name) / 'counts.db'
+        db._conn = None
+        db.connect()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        from server import config, db
+        if db._conn is not None:
+            db._conn.close()
+        db._conn = None
+        config.DB_PATH = cls._orig
+        try:
+            cls._tmp.cleanup()
+        except PermissionError:
+            pass
+
+    def setUp(self) -> None:
+        from server import db
+        db.execute('DELETE FROM request_logs')
+
+    def _log(self, ts: int, account: str | None) -> None:
+        from server import db
+        db.add_request_log(ts=ts, model='m', mapped_model='m', status=200,
+                           stream=1, latency_ms=1, account=account)
+
+    def test_counts_per_account(self) -> None:
+        from server import db
+        now = int(__import__('time').time())
+        for _ in range(3):
+            self._log(now, '甲(aaaa1111)')
+        self._log(now, '乙(bbbb2222)')
+        got = db.request_counts_by_account_since(db.day_start_ts())
+        self.assertEqual(got, {'甲(aaaa1111)': 3, '乙(bbbb2222)': 1})
+
+    def test_unbackfilled_rows_count_for_nobody(self) -> None:
+        """`account` 还是空的行（回填还没跑到）不计入任何账号。
+
+        摊给谁都算错 —— 而这个错误在界面上看不出来（数字只大了一点点）。
+        """
+        from server import db
+        now = int(__import__('time').time())
+        self._log(now, None)
+        self._log(now, '')
+        self._log(now, '甲(aaaa1111)')
+        self.assertEqual(db.request_counts_by_account_since(db.day_start_ts()),
+                         {'甲(aaaa1111)': 1})
+
+    def test_excludes_yesterday(self) -> None:
+        """昨天的不算今天（按本地日界）。"""
+        from server import db
+        self._log(db.day_start_ts() - 60, '甲(aaaa1111)')
+        self._log(db.day_start_ts() + 60, '甲(aaaa1111)')
+        self.assertEqual(db.request_counts_by_account_since(db.day_start_ts()),
+                         {'甲(aaaa1111)': 1})
 
 
 class AttachTest(unittest.TestCase):
@@ -288,3 +359,89 @@ class AttachTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class ListAccountsCallsTodayTest(unittest.TestCase):
+    """账号列表接口要带上「本日调用次数」（账号管理页那一列的数据源）。
+
+    这里钉的是**映射**：请求日志里写的是 `昵称(uid8)`，账号表里是完整 uuid，
+    两边只能靠 uid8 对上；按昵称匹配是错的（昵称会变、会重复），而错了不会报错 ——
+    界面上只是数字挂到了别的号上。
+    """
+
+    UID = 'aaaa1111-2222-3333-4444-555566667777'
+
+    def setUp(self) -> None:
+        from server import config, db
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self._orig_db, self._orig_auth = config.DB_PATH, config.AUTH_DIR
+        config.DB_PATH = root / 'list.db'
+        config.AUTH_DIR = root / 'auths'
+        config.AUTH_DIR.mkdir(parents=True, exist_ok=True)
+        db._conn = None
+        db.connect()
+        exp = int(time.time()) + 86400 * 30
+        (config.AUTH_DIR / 'workbuddy-aaaa.json').write_text(json.dumps({
+            'account': {'uid': self.UID, 'nickname': '甲', 'enterpriseId': 'e'},
+            'auth': {'accessToken': 'tok', 'refreshToken': 'r', 'expiresAt': exp,
+                     'domain': 'copilot.tencent.com', 'realm': 'cn'},
+        }, ensure_ascii=False), encoding='utf-8')
+
+    def tearDown(self) -> None:
+        from server import config, db
+        try:
+            if db._conn is not None:
+                db._conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+        db._conn = None
+        config.DB_PATH, config.AUTH_DIR = self._orig_db, self._orig_auth
+        try:
+            self._tmp.cleanup()
+        except PermissionError:
+            pass
+
+    def _log(self, account: str | None, ts: int | None = None) -> None:
+        from server import db
+        db.add_request_log(ts=ts or int(time.time()), model='m', mapped_model='m',
+                           status=200, stream=1, latency_ms=1, account=account)
+
+    def _list(self) -> dict:
+        from server.routers import accounts as A
+
+        async def no_status() -> dict:
+            return {}
+
+        # 上游状态这段是旁路（列表主要看本地账号文件）：这里不打真实上游，
+        # 否则测试会依赖本机是否跑着 workbuddy2api
+        with mock.patch.object(A.wb2api, 'get_status', no_status):
+            return asyncio.run(A.list_accounts(user={'role': 'admin'}))
+
+    def test_counts_are_mapped_to_the_account_by_uid8(self) -> None:
+        for _ in range(4):
+            self._log('甲(aaaa1111)')
+        # 昵称变了（用户改名 / 上游改了标签），uid8 没变 —— 仍该算在同一个号上
+        self._log('甲改名了(aaaa1111)')
+        accounts = self._list()['accounts']
+        self.assertEqual(len(accounts), 1)
+        self.assertEqual(accounts[0]['calls_today'], 5)
+
+    def test_bare_uid8_label_still_counts(self) -> None:
+        """老版本上游只打 uid8（不带昵称），一样要算上。"""
+        self._log('aaaa1111')
+        self.assertEqual(self._list()['accounts'][0]['calls_today'], 1)
+
+    def test_other_accounts_do_not_leak_in(self) -> None:
+        """别的账号的调用不能算到这个号头上。"""
+        self._log('乙(bbbb2222)')
+        self.assertEqual(self._list()['accounts'][0]['calls_today'], 0)
+
+    def test_yesterdays_calls_are_not_counted(self) -> None:
+        from server import db
+        self._log('甲(aaaa1111)', ts=db.day_start_ts() - 3600)
+        self._log('甲(aaaa1111)')
+        self.assertEqual(self._list()['accounts'][0]['calls_today'], 1)
+
+    def test_unbackfilled_rows_count_for_nobody(self) -> None:
+        self._log(None)
+        self.assertEqual(self._list()['accounts'][0]['calls_today'], 0)

@@ -52,10 +52,20 @@ async def list_accounts(user: dict = Depends(security.current_user)) -> dict:
     # 逐账号记录（它只打一行汇总），所以首次进入面板时可能显示未签到，
     # 手动点一次拿到 10001 后就归位了 —— 这一点在界面上如实说明。
     done_today = db.checkin_done_since(_today_start())
+    # 本日调用次数：请求日志里**今天**落在各账号上的条数。账号列由上游日志回填
+    # （见 accountlog），日志里写的是 `昵称(uid8)` —— 用与任务记录同一个归一化
+    # 规则取 uid8 再挂到账号上，绝不按昵称匹配（昵称会变，而且会重复）。
+    calls = db.request_counts_by_account_since(_today_start())
+    calls_by_uid: dict[str, int] = {}
+    for label, n in calls.items():
+        key = tasklog.normalize_uid(label)
+        if key:
+            calls_by_uid[key] = calls_by_uid.get(key, 0) + n
     for a in accounts:
         uid = str(a.get('uid') or '')
         a['note'] = notes.get(uid, '')
         a['checkin_today'] = done_today.get(uid)
+        a['calls_today'] = calls_by_uid.get(uid[:8], 0)
     synced = sum(1 for a in accounts if a.get('credits') is not None)
     return {
         'total': len(accounts),

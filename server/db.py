@@ -1158,6 +1158,24 @@ def count_task_logs(
     return int(row['n']) if row else 0
 
 
+def request_counts_by_account_since(since: int) -> dict[str, int]:
+    """自 `since`（epoch 秒）起每个**账号标签**承接的请求条数。
+
+    键是 request_logs.account 的原样值（上游日志里的 `昵称(uid8)`）；归一化成
+    uid 是调用方的事（见 `tasklog.normalize_uid`）—— 昵称会变，uid8 不会。
+
+    只统计**已回填账号**的行：`account IS NULL` 的是还没对上的请求（回填比请求
+    晚几秒），把它们算进任何账号都是错的，直接排除。
+    """
+    rows = query(
+        "SELECT account, COUNT(*) AS n FROM request_logs "
+        "WHERE ts >= ? AND account IS NOT NULL AND account <> '' "
+        "GROUP BY account",
+        (int(since),),
+    )
+    return {str(r['account']): int(r['n']) for r in rows}
+
+
 def credit_gains_since(since: int) -> dict[str, int]:
     """自 `since`（epoch 秒）起各账号「积分变动」的合计：uid → 积分数。
 

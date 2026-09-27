@@ -625,6 +625,28 @@ export default function AccountsPage() {
     );
   }
 
+  /** 本日调用次数。
+   *
+   *  为什么值得单列一列：余额与「今日 +N」说的是**存量与收益**，看不出这个号
+   *  今天到底被用了多少 —— 而这两件事经常不一致（号多的时候有的号一整天没接过
+   *  活，有的号在扛全部流量）。数字取自请求日志里今天落在该账号上的条数，
+   *  也就是「账号」那一列的统计口径，两处能对上。
+   *
+   *  回填比请求晚几秒，所以它**略滞后**；没回填上的请求不计入任何账号
+   *  （摊给谁都算错），因此也不会虚高。
+   */
+  function renderCalls(a: Account) {
+    const n = a.calls_today ?? 0;
+    return (
+      <span
+        className={`text-xs tabular-nums ${n > 0 ? 'text-foreground' : 'text-muted-foreground'}`}
+        title={t('accounts.callsTodayTitle')}
+      >
+        {t('accounts.callsTodayValue', {n: fmtNumber(n)})}
+      </span>
+    );
+  }
+
   /** Token 有效期进度条 */
   function renderExpiry(a: Account) {
     const pct = expiryBarPercent(a.remain_seconds, a.ttl_seconds);
@@ -959,6 +981,12 @@ export default function AccountsPage() {
                         {t('accounts.noteLabel')}{a.note}
                       </div>
                     ) : null}
+                    {/* 手机上没有列头，所以这里带上名称（桌面端靠表头就够）；
+                        不放在积分那一行：那一行右边还有 Token 有效期，窄屏会被挤到换行 */}
+                    <div className="truncate text-[10px] text-muted-foreground" title={t('accounts.callsTodayTitle')}>
+                      {t('accounts.colCallsToday')}
+                      {renderCalls(a)}
+                    </div>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -1005,6 +1033,7 @@ export default function AccountsPage() {
               <TableHead className="text-[11px] text-muted-foreground">{t('accounts.colScheduling')}</TableHead>
               <TableHead className="text-[11px] text-muted-foreground">{t('accounts.colStatus')}</TableHead>
               <TableHead className="text-[11px] text-muted-foreground">{t('metric.credits')}</TableHead>
+              <TableHead className="text-[11px] text-muted-foreground">{t('accounts.colCallsToday')}</TableHead>
               <TableHead className="text-[11px] text-muted-foreground">{t('accounts.colExpiry')}</TableHead>
               {isAdmin && <TableHead className="pr-4 text-right text-[11px] text-muted-foreground">{t('accounts.colActions')}</TableHead>}
             </TableRow>
@@ -1046,6 +1075,7 @@ export default function AccountsPage() {
                   </div>
                 </TableCell>
                 <TableCell>{renderCredits(a)}</TableCell>
+                <TableCell>{renderCalls(a)}</TableCell>
                 <TableCell>{renderExpiry(a)}</TableCell>
                 {isAdmin && <TableCell className="pr-4">{renderActions(a)}</TableCell>}
               </TableRow>
