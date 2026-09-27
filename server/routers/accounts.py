@@ -397,12 +397,16 @@ async def account_checkin(filename: str, user: dict = Depends(security.require_a
     # 手动签到不会带动它更新，所以这里主动查一次返回给前端。
     credits: int | float | None = None
     expiries: list[dict] = []
+    today: int | None = None
     if ok:
         # 签到会改变余额，先失效缓存再查实时值
         creditsvc.invalidate(uid)
         _, credits, _, _, _, expiries = await creditsvc.get_credits(
             _auth_dict(raw), nickname=str(acct.get('nickname') or ''),
         )
+        # 刚签完这一下的余额已经进过快照，今日获取要跟着一起回，否则界面上是
+        # 「余额涨了、今日还是旧的」
+        today = creditsvc.today_gain(uid)
 
     return {
         'code': code,
@@ -412,6 +416,7 @@ async def account_checkin(filename: str, user: dict = Depends(security.require_a
         'already': code == 10001,
         'credits': credits,
         'expiries': expiries,
+        'today': today,
     }
 
 
@@ -428,8 +433,9 @@ async def account_credits(
     """
     raw = _load(filename)
     acct = raw.get('account') or {}
+    auth = _auth_dict(raw)
     ok, value, message, cached, age, expiries = await creditsvc.get_credits(
-        _auth_dict(raw), force=force, nickname=str(acct.get('nickname') or ''),
+        auth, force=force, nickname=str(acct.get('nickname') or ''),
     )
     return {
         'ok': ok,
@@ -438,6 +444,10 @@ async def account_credits(
         'cached': cached,
         'cache_age': age,
         'expiries': expiries,
+        # 今天获取了多少（见 credits.today_gain）：与余额一起返回，前端才不会
+        # 出现「余额已经是签到后的新值、今日获取还是昨天的」这种错配。
+        # 键取的是 auth 里的 uid —— 与 record_balance 记账用的必须是同一个。
+        'today': creditsvc.today_gain(str(auth.get('uid') or '')),
     }
 
 
@@ -494,6 +504,9 @@ async def refresh_all_credits(
             'cache_age': age,
             'message': message,
             'expiries': expiries,
+            # 今天获取的积分量（见 credits.today_gain）；快照里没有今天的记录时
+            # 为 None，界面据此不显示，而不是显示一个像结论的 +0
+            'today': creditsvc.today_gain(uid),
         }
         if credits is None:
             failed.append(f'{uid[:12]}: {message}')
@@ -571,6 +584,10 @@ async def checkin_all(user: dict = Depends(security.require_admin)) -> dict:
             }, realm_of(auth))
         ok = code in (0, 10001)
         db.add_checkin_log(uid, nickname, 'manual-batch', ok, code, message)
+        if ok and uid:
+            # 签到会改变余额：让积分缓存作废，签完那次刷新才会真去查腾讯。
+            # 否则 60 秒内命中签到前的缓存值，界面呈现成「签到成功但余额没动」。
+            creditsvc.invalidate(uid)
         return {'nickname': nickname, 'ok': ok, 'code': code, 'message': message}
 
     results = await asyncio.gather(*(one(a) for a in accounts)) if accounts else []

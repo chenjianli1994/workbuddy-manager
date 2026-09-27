@@ -12,6 +12,12 @@
 旅行领奖时打印具体数额，签到与活跃都不打。因此这里在**每次真实查询成功后**
 比对上一次的余额，只要增加就记一条流水，从而覆盖所有获取渠道。
 （只记增加：减少是消耗，不属于"积分获取"。）
+
+除了逐条的流水，同一份快照还累加出**当天获取了多少**（`today_gain`，给账号
+列表的余额列用）：这个数字不能反过来用流水表求和 —— 流水按余额值去重
+（同一余额只留一条，避免上游反复重放同一笔收益时刷屏），而余额是**来回波动**
+的（领了收益、又被模型调用消耗掉、再领下一笔），回到过的余额值第二次就不记了，
+求和会偏小。
 """
 from __future__ import annotations
 
@@ -27,7 +33,9 @@ from . import tencent
 _cache: dict[str, tuple[float, bool, int | float | None, str, list[dict]]] = {}
 TTL_SECONDS = 60
 
-# 余额快照持久化在 settings 表，重启后仍能继续比对
+# 余额快照持久化在 settings 表，重启后仍能继续比对。
+# 每个 uid 存 {'last': 上次见到的余额, 'day': 哪一天, 'gain': 那一天获取的量}，
+# 老版本存的是裸整数（当天的基线都谈不上），读的时候按缺省处理即可。
 _SNAP_KEY = 'credits_snapshot'
 
 # 单次余额增加的记录上限，避免异常值刷屏（正常任务收益都远小于此）
@@ -76,6 +84,7 @@ def record_balance(uid: str, nickname: str, credits: int | float | None) -> int 
     """记录一次余额；较上次增加时写一条积分流水并返回增加量。
 
     首次见到的账号只建立基线、不记流水，否则会把历史余额误报成「刚获得」。
+    快照每次都更新（含当天获取量的累加，见 `today_gain`），不管这次是增是减。
     """
     if not uid or credits is None:
         return None
@@ -85,19 +94,31 @@ def record_balance(uid: str, nickname: str, credits: int | float | None) -> int 
         return None
 
     snap = _load_snapshot()
-    prev_raw = snap.get(uid)
-    snap[uid] = value
+    prev = snap.get(uid)
+    # 老版本的快照直接存整数：没有「哪一天」可言，因此当天获取量从 0 起算
+    if isinstance(prev, dict):
+        prev_last, prev_day, prev_gain = prev.get('last'), prev.get('day'), prev.get('gain')
+    else:
+        prev_last, prev_day, prev_gain = prev, None, 0
+
+    try:
+        prev_value = None if prev_last is None else int(prev_last)
+    except (TypeError, ValueError):
+        prev_value = None
+
+    # 「增加」只有一个判据，流水与当天获取量共用：否则两个数字会各说各话。
+    # 上限是异常值保护（正常任务收益都远小于它），超限的一笔两边都不算。
+    delta = None if prev_value is None else value - prev_value
+    gained = delta is not None and 0 < delta <= _MAX_DELTA
+
+    today = db.day_of()
+    # 跨天只清空**累加器**，本次的增量照算：它是「昨天最后一次观测」到现在的
+    # 增长，跨越午夜时没法再细分，算进今天（归到昨天等于少报这次的收益）。
+    gain = (int(prev_gain or 0) if prev_day == today else 0) + (delta if gained else 0)
+    snap[uid] = {'last': value, 'day': today, 'gain': gain}
     _save_snapshot(snap)
 
-    if prev_raw is None:
-        return None
-    try:
-        prev = int(prev_raw)
-    except (TypeError, ValueError):
-        return None
-
-    delta = value - prev
-    if delta <= 0 or delta > _MAX_DELTA:
+    if not gained:
         return None
 
     db.add_task_logs([{
@@ -106,12 +127,34 @@ def record_balance(uid: str, nickname: str, credits: int | float | None) -> int 
         'kind': 'credit',
         'level': 'credit',
         'credits': delta,
-        'message': f'余额 +{delta}（{prev} → {value}）'
+        'message': f'余额 +{delta}（{prev_value} → {value}）'
                    + (f' · {nickname}' if nickname else ''),
         # 用余额值做去重键：同一余额只会留下一条流水
         'dedup_key': f'credit|{uid}|{value}',
     }])
     return delta
+
+
+def today_gain(uid: str) -> int | None:
+    """这个账号**今天获取**了多少积分；今天还没观测到过它时返回 None。
+
+    口径与积分变动流水一致：只算**增加**，消耗不减（「今天赚了多少」不该被
+    自己用掉的部分抵消）。取的是「昨天最后一次看到的余额」到今天当前余额之间
+    观测到的增量之和 —— 观测发生在每次真实查询时（打开页面 / 刷新积分 / 签到）。
+
+    为什么不是「当前余额 − 今天 0 点的余额」：那等于把消耗也算成负收益，而且
+    我们无从知道 0 点的余额（服务可能没在跑）。返回 None 而不是 0，是为了让
+    界面区分「今天没赚到」与「今天还没查过」——后者显示 +0 会像是结论。
+    """
+    if not uid:
+        return None
+    item = _load_snapshot().get(uid)
+    if not isinstance(item, dict) or item.get('day') != db.day_of():
+        return None
+    try:
+        return int(item.get('gain') or 0)
+    except (TypeError, ValueError):
+        return None
 
 
 async def get_credits(

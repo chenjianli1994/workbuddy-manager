@@ -8,6 +8,7 @@ import type {
   CheckinLogPage,
   CreditExpiry,
   CreditsMeta,
+  CreditsRefreshResult,
   AccountsResponse,
   AccountImportResult,
   ApiKey,
@@ -161,6 +162,8 @@ export const accountApi = {
       /** 今天已经签过：后端没打上游请求，直接就地返回。提示语要与「刚签上」分开 */
       already?: boolean;
       credits?: number | null;
+      /** 今天获取的积分量（签到带来的增量已经算进去） */
+      today?: number | null;
     }>(`/api/accounts/${encodeURIComponent(file)}/checkin`),
   /** 单个账号的实时积分（直接向腾讯查询） */
   credits: (file: string) =>
@@ -171,17 +174,14 @@ export const accountApi = {
       cached: boolean;
       cache_age: number | null;
       expiries?: CreditExpiry[];
+      today?: number | null;
     }>(`/api/accounts/${encodeURIComponent(file)}/credits`),
   /** 并发刷新所有账号的实时积分 */
   /** 查询全部账号积分；force=false 时 60 秒内命中服务端缓存 */
   refreshCredits: (force = true) =>
-    post<{
-      total: number;
-      succeeded: number;
-      credits: Record<string, number | null>;
-      meta: Record<string, CreditsMeta>;
-      failed: string[];
-    }>('/api/accounts/refresh-credits' + (force ? '?force=true' : '?force=false')),
+    post<CreditsRefreshResult>(
+      '/api/accounts/refresh-credits' + (force ? '?force=true' : '?force=false'),
+    ),
   checkinAll: () =>
     post<{
       /**

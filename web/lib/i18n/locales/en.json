@@ -374,6 +374,8 @@
     "snapshot": "Upstream snapshot",
     "snapshotTitle": "Snapshot from the upstream /status: the balance recorded when it last scheduled this account. It can lag by hours; click Refresh to query live.",
     "creditsTitle": "Current spendable credit balance (all plans combined)",
+    "todayGain": "+{n} today",
+    "todayGainTitle": "Credits earned today: increases only, spending is not subtracted. Recorded only while the panel is running.",
     "cacheTitle": "Queried within the last 60 seconds — served from the server cache. Use Refresh credits to force a fresh query.",
     "cacheAge": "cached {n}s ago",
     "cache": "cached",

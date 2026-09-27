@@ -22,7 +22,13 @@ import {
 import {useHeartbeat} from '@/lib/use-heartbeat';
 import {notify} from '@/lib/toast';
 import {accountApi, upstreamApi, errText} from '@/lib/api';
-import type {Account, CreditExpiry, CreditsMeta, UpstreamStatus} from '@/lib/types';
+import type {
+  Account,
+  CreditExpiry,
+  CreditsRefreshResult,
+  CreditsMeta,
+  UpstreamStatus,
+} from '@/lib/types';
 import {expiryBarPercent, expiryVisual, fmtAgo, fmtDateTime, fmtNumber, fmtRemain} from '@/lib/format';
 import {
   availabilityLabelKey,
@@ -96,6 +102,16 @@ export default function AccountsPage() {
     load();
   }, [load]);
 
+  /** 把一次积分查询结果并进界面：实时值 + 每条元信息（缓存标记 / 到期 / 今日获取） */
+  const applyCredits = useCallback((r: CreditsRefreshResult) => {
+    setLiveCredits(
+      Object.fromEntries(
+        Object.entries(r.credits).filter(([, v]) => typeof v === 'number') as [string, number][],
+      ),
+    );
+    setCreditsMeta(r.meta ?? {});
+  }, []);
+
   // 打开页面时自动拉一次实时积分：上游 /status 的 credits 可能滞后数小时，
   // 首次进入应展示真实余额。服务端有 TTL 缓存，重复进入不会频繁请求。
   useEffect(() => {
@@ -106,12 +122,7 @@ export default function AccountsPage() {
         // 不再每次都全量请求腾讯；命中时界面会明确标注「缓存」
         const r = await accountApi.refreshCredits(false);
         if (!alive) return;
-        setLiveCredits(
-          Object.fromEntries(
-            Object.entries(r.credits).filter(([, v]) => typeof v === 'number') as [string, number][],
-          ),
-        );
-        setCreditsMeta(r.meta ?? {});
+        applyCredits(r);
       } catch {
         /* 静默失败：仍显示上游缓存值 */
       }
@@ -119,7 +130,7 @@ export default function AccountsPage() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [applyCredits]);
 
   // 上游状态（冷却 / 成功计数等）会随时间变化，页面停留时定时刷新，
   // 否则会一直显示打开页面那一刻的旧数据。
@@ -131,12 +142,7 @@ export default function AccountsPage() {
     setCreditsBusy(true);
     try {
       const r = await accountApi.refreshCredits(true);
-      setLiveCredits(
-        Object.fromEntries(
-          Object.entries(r.credits).filter(([, v]) => typeof v === 'number') as [string, number][],
-        ),
-      );
-      setCreditsMeta(r.meta ?? {});
+      applyCredits(r);
       if (r.failed.length === 0) {
         notify.ok(t('accounts.creditsRefreshed'), t('accounts.creditsRefreshedDetail', {ok: r.succeeded, total: r.total}));
       } else {
@@ -147,7 +153,7 @@ export default function AccountsPage() {
     } finally {
       setCreditsBusy(false);
     }
-  }, []);
+  }, [applyCredits]);
 
   /** 批量签到：逐账号记录结果 */
   const checkinAll = useCallback(async () => {
@@ -187,12 +193,20 @@ export default function AccountsPage() {
         );
       }
       await load();
+      // 签到会改变余额，而这一列显示的正是余额与「今日获取」：不跟着刷一次，
+      // 用户点完批量签到会看到「签到成功」旁边挂着签到前的数字。
+      // 服务端缓存已在签到后逐号失效，所以这里用非强制刷新即可拿到真实值。
+      try {
+        applyCredits(await accountApi.refreshCredits(false));
+      } catch {
+        /* 静默失败：界面继续显示上一次的积分 */
+      }
     } catch (e) {
       notify.err(errText(e));
     } finally {
       setCheckinAllBusy(false);
     }
-  }, [load]);
+  }, [applyCredits, load]);
 
   /**
    * 将本地 auths 文件与上游账号池状态按 uid 合并。
@@ -247,18 +261,29 @@ export default function AccountsPage() {
         ok?: boolean;
         credits?: number | null;
         expiries?: CreditExpiry[];
+        today?: number | null;
       };
       const ok = res.ok !== false;
-      // 签到会返回刷新后的实时积分与到期时间，直接就地更新，省一次请求
-      if (typeof res.credits === 'number') {
-        setAccounts((prev) => prev.map((a) => (a.file === file ? {...a, credits: res.credits} : a)));
-        const uid = accounts.find((a) => a.file === file)?.uid;
-        if (uid && res.expiries) {
-          setCreditsMeta((prev) => ({
-            ...prev,
-            [uid]: {...prev[uid], cached: false, cache_age: null, expiries: res.expiries},
-          }));
-        }
+      // 签到会返回刷新后的实时积分、到期时间与今日获取量，直接就地更新，省一次请求。
+      // 三个一起更新：余额在那一刻已经变了，其余两个不跟着走就会出现「余额是签到后
+      // 的新值、今日获取还是签到前的」这种自相矛盾（而签到正是「今日获取」的主要来源）。
+      const uid = accounts.find((a) => a.file === file)?.uid;
+      const fresh = res.credits;
+      if (uid && typeof fresh === 'number') {
+        // 也要写进 liveCredits：渲染时实时值优先于 accounts 里的快照值，
+        // 只改后者这一笔新余额根本显示不出来。
+        setLiveCredits((prev) => ({...prev, [uid]: fresh}));
+        setAccounts((prev) => prev.map((a) => (a.file === file ? {...a, credits: fresh} : a)));
+        setCreditsMeta((prev) => ({
+          ...prev,
+          [uid]: {
+            ...prev[uid],
+            cached: false,
+            cache_age: null,
+            ...(res.expiries ? {expiries: res.expiries} : {}),
+            ...(typeof res.today === 'number' ? {today: res.today} : {}),
+          },
+        }));
       }
       (ok ? notify.ok : notify.err)(ok && preferOkMsg ? okMsg : (res.message || okMsg));
       await load();
@@ -580,6 +605,22 @@ export default function AccountsPage() {
           ))
         )}
         <CreditCountdown expiries={fromSnapshot ? undefined : meta?.expiries} />
+        {/* 今天获取了多少：紧跟在余额后面，因为它回答的是「这一列的数字今天长了多少」。
+            余额本身是**存量**（被调用消耗会掉），这个数字是**增量**（只算增加），
+            两者一起看才知道「是在养着还是在被用」。值为 0 也显示（灰的）——那是
+            「今天没赚到」这个结论；只有后端确实不知道（今天还没观测过）才不显示。 */}
+        {typeof meta?.today === 'number' && (
+          <span
+            className={`rounded-full px-1.5 py-0.5 text-[10px] leading-3 tabular-nums ${
+              meta.today > 0
+                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                : 'bg-muted text-muted-foreground'
+            }`}
+            title={t('accounts.todayGainTitle')}
+          >
+            {t('accounts.todayGain', {n: fmtNumber(meta.today)})}
+          </span>
+        )}
       </span>
     );
   }

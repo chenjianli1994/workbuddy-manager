@@ -724,6 +724,28 @@ export interface CreditsMeta {
   message?: string;
   /** 各套餐到期时间，按到期时刻升序；只含仍有余额的套餐 */
   expiries?: CreditExpiry[];
+  /**
+   * 今天获取的积分量（只算增加，消耗不减）。
+   *
+   * 后端在**观测到余额增加**时累加，所以它反映的是「查到的收益」：服务没在跑
+   * 或没人打开页面时不会凭空多出记录。null/undefined 表示今天还没观测到过这个
+   * 账号 —— 与「今天确实没赚到（0）」是两回事，界面要分开处理。
+   */
+  today?: number | null;
+}
+
+/**
+ * `POST /api/accounts/refresh-credits` 的结果：一次全量积分查询。
+ *
+ * `credits` 里查询失败的账号是 null（不是 0）—— 0 会被当成「余额耗尽」渲染，
+ * 而失败只是「这次没查到」。meta 按 uid 给每条的附加信息（见 CreditsMeta）。
+ */
+export interface CreditsRefreshResult {
+  total: number;
+  succeeded: number;
+  credits: Record<string, number | null>;
+  meta: Record<string, CreditsMeta>;
+  failed: string[];
 }
 
 export interface CheckinLog {
