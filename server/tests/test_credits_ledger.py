@@ -156,69 +156,94 @@ class CreditsCacheAndLedger(unittest.TestCase):
         self.assertEqual(logs[0]['credits'], 50)
 
     # ── 今日获取的积分量 ────────────────────────────────
-    def test_today_gain_accumulates_increases(self) -> None:
-        """今日获取 = 当天各次**增加**之和（给账号列表的余额列用）。"""
+    #
+    # 口径 = 当天「积分变动」流水的合计（落库的，不是进程内累加）。
+    # 这里全部用**真实的记账路径**（记余额）造数据，不手写流水行。
+    def test_today_gain_sums_the_days_increases(self) -> None:
+        """今天的各笔增加要加起来。"""
         self._get()                       # 基线 1000
         self.value = 1100
         self._get(force=True)             # +100
         self.value = 1400
         self._get(force=True)             # +300
-        self.assertEqual(credits.today_gain('89374120'), 400)
+        self.assertEqual(credits.today_gains().get('89374120'), 400)
 
     def test_today_gain_ignores_spending(self) -> None:
-        """消耗不减：今天赚了 100、用掉 60，仍然是「获取 100」。"""
+        """消耗不减：今天赚 100、用掉 60，仍然是「获取 100」。"""
         self._get()
         self.value = 1100
         self._get(force=True)             # +100
         self.value = 1040
         self._get(force=True)             # 用掉 60
-        self.assertEqual(credits.today_gain('89374120'), 100)
+        self.assertEqual(credits.today_gains().get('89374120'), 100)
 
-    def test_today_gain_counts_revisited_balance(self) -> None:
-        """余额回到见过的值**也要算**（与流水表分开的账）。
+    def test_today_gain_survives_restart(self) -> None:
+        """**重启后仍要记得重启前赚的**（这是线上那个「一直显示 今日 +0」的根因）。
 
-        流水按余额值去重（`credit|uid|余额`），所以「领 100 → 用掉 → 再领」这种
-        回到过的余额第二次不会记流水；今日获取不能跟着一起少算 —— 那正是这笔
-        单独累加的理由。
+        改这段之前用的是「进程内累加当天增量」：重启后第一次观测把当时余额当成
+        当天基线，之前赚的全不算 —— 而那正是每天早上的签到收益，之后账号只在被
+        消耗，于是当天增量永远是 0。流水是落库的，重启不影响它。
         """
         self._get()
-        self.value = 1100
-        self._get(force=True)             # +100（记了流水）
-        self.value = 1000
-        self._get(force=True)             # 用掉
-        self.value = 1100
-        self._get(force=True)             # 又 +100（流水被去重，不记）
-        self.assertEqual(db.task_log_stats()['total'], 1, '流水按余额值去重')
-        self.assertEqual(credits.today_gain('89374120'), 200, '今日获取要算满两次')
+        self.value = 1300
+        self._get(force=True)             # +300（重启前赚的）
+        credits.invalidate()              # 等价于进程重启：内存态清空
+        db._conn.close()
+        db._conn = None
+        db.connect()
+        self.assertEqual(credits.today_gains().get('89374120'), 300)
 
-    def test_today_gain_resets_on_new_day(self) -> None:
-        """跨天归零：昨天赚的不算进今天。"""
-        with mock.patch.object(credits.db, 'day_of', return_value='2026-09-26'):
-            self._get()                   # 昨天的基线 1000
-            self.value = 1300
-            self._get(force=True)         # 昨天 +300
-            self.assertEqual(credits.today_gain('89374120'), 300)
-        with mock.patch.object(credits.db, 'day_of', return_value='2026-09-27'):
-            # 新的一天：这次观测到的增量（+300 是昨天赚的）不该算进今天，
-            # 因为它是「上次观测到今天第一次观测」之间的增长 —— 而它发生在昨天。
-            self.assertEqual(credits.today_gain('89374120'), None,
-                             '新的一天在观测到之前不该报数')
-            self.value = 1400
-            self._get(force=True)
-            self.assertEqual(credits.today_gain('89374120'), 100, '跨天只留今天的增量')
+    def test_today_gain_counts_gain_earned_before_first_observation(self) -> None:
+        """当天第一次观测**之前**赚到的也要算（本次线上问题的直接复现）。
 
-    def test_today_gain_unknown_uid_is_none(self) -> None:
-        """没见过的账号返回 None（不是 0）：界面据此不显示，而不是显示一个像结论的 0。"""
-        self.assertIsNone(credits.today_gain('never-seen'))
-        self.assertIsNone(credits.today_gain(''))
+        流水行由更早的一次观测写下（这里直接落一条 ts=今天上午的行），
+        当前进程从没「看着」这笔钱进账，但它确实属于今天。
+        """
+        db.add_task_logs([{
+            'ts': db.day_start_ts() + 7 * 3600,   # 今天 07:00 记下的收益
+            'uid': '89374120', 'kind': 'credit', 'level': 'credit',
+            'credits': 100, 'message': '余额 +100（1000 → 1100）',
+            'dedup_key': 'credit|89374120|1100|seed',
+        }])
+        self.assertEqual(credits.today_gains().get('89374120'), 100)
 
-    def test_today_gain_reads_legacy_int_snapshot(self) -> None:
-        """老版本快照是裸整数：不能崩，且当天获取从 0 起算。"""
-        db.set_setting(credits._SNAP_KEY, '{"89374120": 1000}')
-        self.assertEqual(credits.today_gain('89374120'), None, '老快照没有日期可言')
+    def test_today_gain_excludes_yesterday(self) -> None:
+        """昨天赚的不算今天（按本地日界拆分）。"""
+        db.add_task_logs([{
+            'ts': db.day_start_ts() - 3600,       # 昨天 23:00
+            'uid': '89374120', 'kind': 'credit', 'level': 'credit',
+            'credits': 500, 'message': '余额 +500（500 → 1000）',
+            'dedup_key': 'credit|89374120|1000|yesterday',
+        }])
+        self.assertNotIn('89374120', credits.today_gains())
+        self.assertEqual(credits.today_gains().get('89374120', 0), 0)
+
+    def test_same_balance_on_another_day_is_a_new_gain(self) -> None:
+        """换了天又涨到**同一个余额值**，那是新的一笔收益，不能被去重挡住。
+
+        去重键只带余额（`credit|uid|余额`）时它会被当成重复丢掉 —— 而账号的余额
+        长期在同一个区间里起落（每天签到 +100、被调用消耗、再签到），这个碰撞
+        一点都不罕见，丢了就等于当天的收益少算一笔。所以键里带上本地日期。
+        """
+        db.add_task_logs([{
+            'ts': db.day_start_ts() - 3600, 'uid': '89374120', 'kind': 'credit',
+            'level': 'credit', 'credits': 100, 'message': '余额 +100（1100 → 1200）',
+            # 昨天那一笔：同样的 uid、同样的余额终值，只是日期不同
+            'dedup_key': f'credit|89374120|1200|{db.day_of(db.day_start_ts() - 3600)}',
+        }])
         self.value = 1100
+        self._get()                       # 今天的基线：1100
+        self.value = 1200
+        self._get(force=True)             # 又涨到 1200
+        today_rows = [l for l in db.list_task_logs(limit=10, kind='credit')
+                      if l['ts'] >= db.day_start_ts()]
+        self.assertEqual(len(today_rows), 1, '今天这一笔被昨天的去重键挡掉了')
+        self.assertEqual(credits.today_gains().get('89374120'), 100)
+
+    def test_today_gain_reports_zero_for_an_account_with_no_gain(self) -> None:
+        """今天没赚到 → 0（不是缺字段）：界面显示灰色的「今日 +0」。"""
         self._get()
-        self.assertEqual(credits.today_gain('89374120'), 100)
+        self.assertEqual(credits.today_gains().get('89374120', 0), 0)
 
 
 class RefreshCreditsReportsTodayGain(unittest.TestCase):
@@ -285,18 +310,19 @@ class RefreshCreditsReportsTodayGain(unittest.TestCase):
         out = self._refresh(force=False)
         self.assertEqual(out['meta']['89374120']['today'], 0)
 
-    def test_unknown_account_reports_null_not_zero(self) -> None:
-        """今天一次都没观测到（这次查询失败了）→ null。
+    def test_failed_query_reports_zero(self) -> None:
+        """查询失败也照常给 0：这个数字来自落库的流水，与本次查询成败无关。
 
-        界面据此不渲染，而不是显示一个像是结论的 +0：「没赚到」与「不知道」
-        必须能分开。
+        （先前实现返回 None 表示「不知道」，界面会整个不显示。现在口径是
+        「今天记到了多少」，没记到就是 0。）
+
         """
         async def failing(auth: dict):
             return False, None, 'network down', []
 
         tencent.fetch_credits = failing  # type: ignore[assignment]
         out = self._refresh(force=False)
-        self.assertIsNone(out['meta']['89374120']['today'])
+        self.assertEqual(out['meta']['89374120']['today'], 0)
 
 
 class AccountsPageTodayGainTest(unittest.TestCase):
@@ -329,12 +355,11 @@ class AccountsPageTodayGainTest(unittest.TestCase):
         self.assertGreaterEqual(page.count('{renderCredits(a)}'), 2,
                                 '余额列在两处渲染（桌面 / 移动）都要带上今日获取')
 
-    def test_unknown_is_hidden_zero_is_shown(self) -> None:
-        """「不知道」不显示，「今天确实是 0」要显示成 0。
+    def test_only_a_number_is_rendered(self) -> None:
+        """拿到数字才渲染（后端现在总给数字，这条是防御：字段缺失/旧响应不炸）。
 
-        后端拿不到就是 null（今天还没观测到过这个号）；把它画成 `今日 +0` 等于
-        编了一个结论 —— 用户会以为「今天一分没赚」，而实际情况可能是服务刚重启、
-        还没查过。
+        服务端口径是「今天记到了多少积分」，没记到就是 0，界面显示灰色的
+        `今日 +0`；万一字段没来（旧版服务、响应缺项），就不显示，别硬画。
         """
         body = self._credits_body()
         self.assertIn("typeof meta?.today === 'number'", body,

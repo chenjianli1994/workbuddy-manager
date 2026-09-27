@@ -404,9 +404,9 @@ async def account_checkin(filename: str, user: dict = Depends(security.require_a
         _, credits, _, _, _, expiries = await creditsvc.get_credits(
             _auth_dict(raw), nickname=str(acct.get('nickname') or ''),
         )
-        # 刚签完这一下的余额已经进过快照，今日获取要跟着一起回，否则界面上是
+        # 刚签完这一下的余额刚记进流水，今日获取要跟着一起回，否则界面上是
         # 「余额涨了、今日还是旧的」
-        today = creditsvc.today_gain(uid)
+        today = creditsvc.today_gains().get(uid, 0)
 
     return {
         'code': code,
@@ -444,10 +444,10 @@ async def account_credits(
         'cached': cached,
         'cache_age': age,
         'expiries': expiries,
-        # 今天获取了多少（见 credits.today_gain）：与余额一起返回，前端才不会
+        # 今天获取了多少（见 credits.today_gains）：与余额一起返回，前端才不会
         # 出现「余额已经是签到后的新值、今日获取还是昨天的」这种错配。
         # 键取的是 auth 里的 uid —— 与 record_balance 记账用的必须是同一个。
-        'today': creditsvc.today_gain(str(auth.get('uid') or '')),
+        'today': creditsvc.today_gains().get(str(auth.get('uid') or ''), 0),
     }
 
 
@@ -494,6 +494,8 @@ async def refresh_all_credits(
 
     results = await asyncio.gather(*(one(a) for a in accounts)) if accounts else []
 
+    # 当天的获取量一次查完（一条 GROUP BY，别在循环里按 uid 查 N 次）
+    gains = creditsvc.today_gains()
     credits_map: dict[str, int | float | None] = {}
     meta: dict[str, dict] = {}
     failed: list[str] = []
@@ -504,9 +506,9 @@ async def refresh_all_credits(
             'cache_age': age,
             'message': message,
             'expiries': expiries,
-            # 今天获取的积分量（见 credits.today_gain）；快照里没有今天的记录时
-            # 为 None，界面据此不显示，而不是显示一个像结论的 +0
-            'today': creditsvc.today_gain(uid),
+            # 今天获取的积分量（见 credits.today_gains）：今天没赚到就是 0，
+            # 界面显示成灰色的「今日 +0」
+            'today': gains.get(uid, 0),
         }
         if credits is None:
             failed.append(f'{uid[:12]}: {message}')

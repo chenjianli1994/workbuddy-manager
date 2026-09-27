@@ -104,7 +104,8 @@ upstream repo is gone, and its source is now maintained here.
   page load, updated right after check-in, plus a "Refresh credits" button. Each number is
   labelled **`live`** or **`cached Ns ago`** so you can tell how fresh it is, followed by
   **today's gain** (e.g. `+120 today`): the balance is a *stock* (model calls spend it), so
-  on its own it can't tell you whether an account is being fed or drained
+  on its own it can't tell you whether an account is being fed or drained. It equals the
+  sum of today's credit-change records and survives panel restarts
 - **Credit expiry countdown** — credits expire per package and are forfeited once they do,
   each package on its own schedule. The balance shows the nearest package's amount and
   countdown (e.g. `300 · expires in 8 days`, colour-coded by urgency); hover for every

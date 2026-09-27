@@ -1158,6 +1158,27 @@ def count_task_logs(
     return int(row['n']) if row else 0
 
 
+def credit_gains_since(since: int) -> dict[str, int]:
+    """自 `since`（epoch 秒）起各账号「积分变动」的合计：uid → 积分数。
+
+    数据就是 task_logs 里 kind='credit' 的流水（余额一变多就记一条，见
+    `credits.record_balance`）—— 与「自动任务与积分记录」页按「积分变动」
+    筛选后看到的**同一批行**，所以账号列表上的「今日 +N」与那里的合计永远对得上。
+
+    为什么按流水求和、而不是在内存或快照里累加当天增量：累加器只看得见「本次
+    观测到的」增量 —— 服务重启过、或当天第一次观测之前赚到的，全都算不进去。
+    实测就是这么翻车的：面板重启后把「重启那一刻的余额」当成了当天基线，
+    当天早上签到赚的（每个号 +100）全落在基线之前，之后账号只在被消耗、
+    余额一路下降，于是当天增量恒为 0。落库的流水没有这个问题。
+    """
+    rows = query(
+        "SELECT uid, COALESCE(SUM(credits), 0) AS n FROM task_logs "
+        "WHERE kind = 'credit' AND ts >= ? GROUP BY uid",
+        (int(since),),
+    )
+    return {str(r['uid']): int(r['n']) for r in rows if r['uid']}
+
+
 def task_log_stats(days: int | None = None) -> dict:
     """按类型汇总条数与累计积分，用于页面上方的概览。
 

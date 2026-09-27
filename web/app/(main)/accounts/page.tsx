@@ -607,8 +607,8 @@ export default function AccountsPage() {
         <CreditCountdown expiries={fromSnapshot ? undefined : meta?.expiries} />
         {/* 今天获取了多少：紧跟在余额后面，因为它回答的是「这一列的数字今天长了多少」。
             余额本身是**存量**（被调用消耗会掉），这个数字是**增量**（只算增加），
-            两者一起看才知道「是在养着还是在被用」。值为 0 也显示（灰的）——那是
-            「今天没赚到」这个结论；只有后端确实不知道（今天还没观测过）才不显示。 */}
+            两者一起看才知道「是在养着还是在被用」。数值取自带落库的积分变动流水，
+            与任务页「积分变动」里今天的合计同源（服务重启不影响）；没记到就是 0。 */}
         {typeof meta?.today === 'number' && (
           <span
             className={`rounded-full px-1.5 py-0.5 text-[10px] leading-3 tabular-nums ${
