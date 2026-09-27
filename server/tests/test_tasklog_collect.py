@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import sys
 import tempfile
 import time
@@ -230,3 +231,73 @@ class Pagination(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class LegacyTimestampRepair(unittest.TestCase):
+    """历史遗留行的 ts 修复（原生部署曾把所有采集行的 ts 记成 0）。
+
+    那些行在界面上等于**不存在**：任务页默认按 7 天筛选，ts=0 的永远进不来。
+    日志文件被上游重启清空过，所以只能修「还在日志里」的那些 —— 修不回来的
+    保持 0（界面显示「—」），不猜。
+    """
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self._orig_db = config.DB_PATH
+        config.DB_PATH = Path(self._tmp.name) / 'repair.db'
+        db._conn = None
+        db.connect()
+        self._orig_reader = wb2api.read_container_logs
+        wb2api.read_container_logs = lambda limit=200, timestamps=True: SAMPLE
+
+    def tearDown(self) -> None:
+        wb2api.read_container_logs = self._orig_reader
+        try:
+            if db._conn is not None:
+                db._conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+        db._conn = None
+        config.DB_PATH = self._orig_db
+        self._tmp.cleanup()
+
+    def _seed_legacy_row(self) -> dict:
+        """按「ts=0 时代」的规则插一条历史行（键里带着 0）。"""
+        ev = tasklog.parse_line(SAMPLE[2])
+        assert ev is not None
+        legacy = dict(ev)
+        legacy['dedup_key'] = hashlib.sha1(
+            f"0|{ev['kind']}|{ev['uid']}|{ev['message']}".encode('utf-8')
+        ).hexdigest()
+        legacy['ts'] = 0
+        db.add_task_logs([legacy])
+        return legacy
+
+    def test_repairs_rows_found_in_the_log(self) -> None:
+        legacy = self._seed_legacy_row()
+        seeded = [r for r in db.list_task_logs(limit=5) if r['uid'] == legacy['uid']]
+        self.assertEqual(seeded[0]['ts'], 0, '前置条件：遗留行 ts=0')
+
+        asyncio.run(tasklog._collect_once(repair_legacy=True))
+
+        rows = [r for r in db.list_task_logs(limit=50)
+                if r['uid'] == legacy['uid'] and r['message'] == legacy['message']]
+        self.assertEqual(len(rows), 1, '不能既留旧的又插一条新的（那就是重复记录）')
+        self.assertGreater(rows[0]['ts'], 0, '遗留行的 ts 应被修回日志里的真实时间')
+
+    def test_repair_is_idempotent(self) -> None:
+        self._seed_legacy_row()
+        asyncio.run(tasklog._collect_once(repair_legacy=True))
+        before = db.task_log_stats()['total']
+        asyncio.run(tasklog._collect_once(repair_legacy=True))
+        self.assertEqual(db.task_log_stats()['total'], before, '再修一次不该多出记录')
+
+    def test_leaves_unknown_rows_alone(self) -> None:
+        """日志里已经没有的行**不动**（修不了就保持 0，不把时间安到别人身上）。"""
+        db.add_task_logs([{
+            'ts': 0, 'uid': 'deadbeef', 'kind': 'travel', 'level': 'credit',
+            'credits': 100, 'message': '余额 +100（很久以前，日志已滚掉）',
+            'dedup_key': 'legacy-unknown-1',
+        }])
+        asyncio.run(tasklog._collect_once(repair_legacy=True))
+        row = [r for r in db.list_task_logs(limit=50) if r['uid'] == 'deadbeef'][0]
+        self.assertEqual(row['ts'], 0)

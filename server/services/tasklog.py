@@ -28,6 +28,15 @@ from . import wb2api
 # docker --timestamps 前缀
 _DOCKER_TS = re.compile(r'^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)\s+(.*)$', re.S)
 
+# 上游自己打的时间前缀（Go 的 log 包默认格式，**本机时区**）：
+#     2026/09/26 22:32:32 activity 岁月静好(87075f93): ...
+# 原生部署（读日志文件）没有 docker 前缀，时间只在这里 —— 不认它的后果曾经是
+# 采到的任务行 **ts 全为 0**：界面按天筛选（任务页默认 7 天）时这些记录整体消失，
+# 时间列还显示「—」，看起来只是「这行没时间」，实际是整条记录都看不见了。
+_NATIVE_TS = re.compile(
+    r'^(?P<stamp>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})\s+(?P<rest>.*)$', re.S
+)
+
 _KINDS = 'travel|activity|checkin|keepalive|user-resource'
 
 # 账号 uid 的形态：字母数字（允许 - _），长度 >= 6。
@@ -302,6 +311,13 @@ def parse_line(line: str) -> dict | None:
     else:
         body = raw
 
+    # 上游自己的时间前缀（两种部署都有：docker 的行在 docker 前缀之后还带着它）。
+    # docker 前缀更精确（纳秒、UTC），所以只在没有它时才采用这一份。
+    m_native = _NATIVE_TS.match(body)
+    if m_native:
+        ts = ts or _local_epoch(m_native.group('stamp'))
+        body = m_native.group('rest')
+
     # 脚本类任务（开学季 / 夜猫）：`<kind>: ok (...)` 与 `WARN: <kind> (...): err`
     # 先判——它们的 kind 不在 _KINDS 里，不会被下面的形态误吞；
     # 但放在最前面更省事，也便于将来扩更多脚本类任务。
@@ -353,6 +369,22 @@ def parse_line(line: str) -> dict | None:
             return _event(ts, kind, uid, level, credits, message)
 
     return None
+
+
+def _local_epoch(stamp: str) -> int:
+    """`2026/09/27 22:41:00`（**本机本地时间**）→ epoch 秒；解析不了返回 0。
+
+    原生部署的上游与面板在同一台机器上，Go 打的就是本机时间；与 docker 前缀
+    （UTC）口径不同，别混用 —— 混了在东八区整体偏 8 小时，任务记录会被算到
+    另一天，进而被按天筛选滤掉。
+
+    解析不了返回 0（而不是当前时间）：0 是「不知道」，界面显示「—」；
+    猜一个「刚刚」会让记录看起来真的发生在那一刻。
+    """
+    try:
+        return int(time.mktime(time.strptime(stamp, '%Y/%m/%d %H:%M:%S')))
+    except (ValueError, TypeError):
+        return 0
 
 
 def _iso_to_epoch(s: str) -> int:
@@ -540,20 +572,51 @@ def state() -> dict:
 TAIL_LINES = 3000
 
 
-async def _collect_once(limit: int = TAIL_LINES) -> tuple[int, int]:
-    """读一次容器日志并入库，返回 (解析到的任务行数, 新增条数)。"""
+def legacy_repairs(events: list[dict]) -> list[tuple[str, int, str]]:
+    """为「时间戳没解析出来」时期写下的历史行算出（旧键, 正确 ts, 新键）。
+
+    那些行的 dedup 键里带着 ts=0，内容却是完整的 —— 拿同一批事件按旧规则
+    （ts 记 0）重算一次键，命中就说明库里那行正是它，可以原地补回真实时间。
+    对不上的一律不动（宁可留个「—」，也不把时间安到别人身上）。
+    """
+    out: list[tuple[str, int, str]] = []
+    for e in events:
+        ts = int(e.get('ts') or 0)
+        new_key = str(e.get('dedup_key') or '')
+        if ts <= 0 or not new_key:
+            continue
+        body = f"{e.get('kind', '')}|{e.get('uid', '')}|{e.get('message', '')}"
+        old_key = hashlib.sha1(f'0|{body}'.encode('utf-8')).hexdigest()
+        if old_key != new_key:
+            out.append((old_key, ts, new_key))
+    return out
+
+
+async def _collect_once(
+    limit: int = TAIL_LINES, *, repair_legacy: bool = False
+) -> tuple[int, int]:
+    """读一次容器日志并入库，返回 (解析到的任务行数, 新增条数)。
+
+    repair_legacy=True 时顺带把历史遗留的 ts=0 行修回真实时间；只在启动首轮与
+    手动「立即采集」时开 —— 它要按行做一次按键查询，没必要每 45 秒跑一遍。
+    """
     lines = await asyncio.to_thread(wb2api.read_container_logs, limit, True)
     events = parse_lines(lines)
     if not events:
         return 0, 0
+    if repair_legacy:
+        await asyncio.to_thread(db.retime_task_logs, legacy_repairs(events))
     added = await asyncio.to_thread(db.add_task_logs, events)
     return len(events), added
 
 
 async def _loop() -> None:
+    # 首轮顺带修一次历史遗留（原生部署曾把采集行的 ts 全记成 0）
+    repair = True
     while True:
         try:
-            parsed, added = await _collect_once()
+            parsed, added = await _collect_once(repair_legacy=repair)
+            repair = False
             _last.update({
                 'at': int(time.time()),
                 'parsed': parsed,

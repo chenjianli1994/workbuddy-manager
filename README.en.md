@@ -136,9 +136,11 @@ upstream repo is gone, and its source is now maintained here.
   filterable by type with running totals. "Already checked in today" is shown as a normal
   idempotent success, each round has a summary line, and token refresh failures are
   attributed to the right account. Upstream logs are English and are translated for
-  display (hover for the original). Because the upstream only writes these to container
-  logs — which are lost when the container is recreated — a background collector parses
-  and persists them every 45 seconds; "Collect now" is also available
+  display (hover for the original). Because the upstream only writes these to its **logs** —
+  which are lost when the container is recreated (or the file is truncated) — a background
+  collector parses and persists them every 45 seconds; "Collect now" is also available. Both
+  docker and native deployments work: the former reads `docker logs`, the latter the log file,
+  and their timestamp prefixes differ (each is parsed on its own terms)
 
 ### Reverse proxy gateway (`/v1`)
 - **OpenAI compatible** — point any standard SDK at it; streaming (SSE) and non-streaming

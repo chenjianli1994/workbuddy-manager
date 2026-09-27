@@ -1158,6 +1158,35 @@ def count_task_logs(
     return int(row['n']) if row else 0
 
 
+def retime_task_logs(pairs: Iterable[tuple[str, int, str]]) -> int:
+    """把历史行的时间戳修回真实值（原生部署曾把采集行全部记成 ts=0）。
+
+    pairs: (旧 dedup 键, 正确 ts, 新 dedup 键)。返回处理条数。
+
+    **键必须跟着一起改**：采集器靠 dedup_key 去重（INSERT OR IGNORE），只改 ts
+    不改键的话，下一次读到同一行会按新键再插一条，历史行就变成了重复记录。
+    新键已经存在说明这行早已被重新采到过，遗留的那份直接删掉（内容一致）。
+    """
+    changed = 0
+    for old_key, ts, new_key in pairs:
+        if not old_key or not new_key or int(ts) <= 0:
+            continue
+        try:
+            row = query_one('SELECT id FROM task_logs WHERE dedup_key = ?', (old_key,))
+            if row is None:
+                continue
+            if query_one('SELECT id FROM task_logs WHERE dedup_key = ?', (new_key,)) is not None:
+                execute('DELETE FROM task_logs WHERE id = ?', (row['id'],))
+            else:
+                execute('UPDATE task_logs SET ts = ?, dedup_key = ? WHERE id = ?',
+                        (int(ts), new_key, row['id']))
+            changed += 1
+        except Exception:  # noqa: BLE001
+            # 修复是旁路：单条失败不影响其余（也不能打断采集）
+            continue
+    return changed
+
+
 def request_counts_by_account_since(since: int) -> dict[str, int]:
     """自 `since`（epoch 秒）起每个**账号标签**承接的请求条数。
 

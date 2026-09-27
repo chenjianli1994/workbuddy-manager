@@ -289,6 +289,31 @@ class ParseTaskLines(unittest.TestCase):
         # 2026-09-11T17:43:44Z
         self.assertEqual(ev['ts'], 1789148624)
 
+    def test_timestamp_from_native_prefix_is_local(self) -> None:
+        """原生部署（没有 docker 前缀）要认上游自己打的时间，且按**本地时区**。
+
+        不认它的后果曾经是：采到的任务行 ts 全为 0 —— 任务页默认按 7 天筛选，
+        这些记录于是整体消失（时间列显示「—」，看起来只是「这行没时间」）。
+        按 UTC 解释则会整体偏 8 小时，记录被算到另一天，同样会被筛掉。
+        """
+        import datetime as dt
+        ev = tasklog.parse_line(
+            '2026/09/11 09:00:01 travel 89374120: claim ok record=1 reward=100'
+        )
+        assert ev is not None
+        self.assertEqual(ev['ts'], int(dt.datetime(2026, 9, 11, 9, 0, 1).timestamp()))
+        if dt.datetime.now().astimezone().utcoffset():
+            utc = int(dt.datetime(2026, 9, 11, 9, 0, 1, tzinfo=dt.timezone.utc).timestamp())
+            self.assertNotEqual(ev['ts'], utc, '按 UTC 解析会偏到另一天')
+
+    def test_docker_prefix_wins_over_native_stamp(self) -> None:
+        """两个前缀都在时以 docker 为准（纳秒精度、UTC，是 docker 打的真实时刻）。"""
+        ev = tasklog.parse_line(
+            f'{DOCKER}2026/09/11 17:43:44 travel 89374120: claim ok record=1 reward=50'
+        )
+        assert ev is not None
+        self.assertEqual(ev['ts'], 1789148624)
+
     def test_timestamp_missing_still_parses(self) -> None:
         """没有 docker 前缀（直接跑脚本）时也应能解析，时间留 0 由上层兜底。"""
         ev = tasklog.parse_line('travel 89374120: claim ok record=1 reward=50')

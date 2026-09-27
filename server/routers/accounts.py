@@ -891,8 +891,12 @@ def task_logs(
 
 @router.post('/task-logs/collect')
 async def collect_task_logs(user: dict = Depends(security.require_admin)) -> dict:
-    """立即采集一次（不等后台轮询），便于刚跑完任务就看结果。"""
-    parsed, added = await tasklog._collect_once()
+    """立即采集一次（不等后台轮询），便于刚跑完任务就看结果。
+
+    顺带修一次历史遗留的时间戳（原生部署曾把采集行的 ts 全记成 0）——
+    用户点这个按钮时，正是他希望「记录都归位」的时候。
+    """
+    parsed, added = await tasklog._collect_once(repair_legacy=True)
     return {'ok': True, 'parsed': parsed, 'added': added}
 
 
