@@ -955,16 +955,23 @@ async def restart_container() -> tuple[bool, str]:
         return False, str(exc)
 
 
-def read_container_logs(limit: int = 200, timestamps: bool = True) -> list[str]:
+def read_container_logs(
+    limit: int = 200, timestamps: bool = True, stream: str = 'err'
+) -> list[str]:
     """读取上游日志（原生日志文件或 Docker，失败返回空列表）。
 
     默认带 `--timestamps`：docker 会在每行前面加上精确到纳秒的 RFC3339 时间，
     自动任务日志据此获得准确时间并据此去重（上游自己的 log 前缀精度只到秒）。
+
+    `stream` 只对**原生**部署有意义：上游把「对话请求表」写在 stdout
+    （`data/server.out.log`），任务调度与告警写在 stderr（`data/server.err.log`）。
+    docker 模式忽略它 —— `docker logs` 两个流都收，本函数返回的是合并内容。
     """
     if config.WB2API_MODE == 'native':
+        path = config.WB2API_LOG_OUT_FILE if stream == 'out' else config.WB2API_LOG_FILE
         try:
             count = max(1, min(5000, limit))
-            with config.WB2API_LOG_FILE.open('r', encoding='utf-8', errors='replace') as fh:
+            with path.open('r', encoding='utf-8', errors='replace') as fh:
                 return [ln.rstrip('\r\n') for ln in deque(fh, maxlen=count) if ln.strip()]
         except Exception:  # noqa: BLE001
             return []

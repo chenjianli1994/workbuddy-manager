@@ -313,10 +313,12 @@ generation, so it grows with answer length — useful for overall cost per reque
 Non-streaming requests have no intermediate steps, so the first-token column shows `—`.
 
 **Account** is which upstream account served this call, shown as `nickname(uid8)`. The upstream
-picks it and does not return it in the response, so the panel reads the upstream's container log
-and matches entries by time — that is why it **appears a few seconds after** the request (a
-just-finished one may still show `—`). When the container log is unavailable (upstream on another
-host, no `docker.sock`, native deployment) the column stays `—`; nothing else is affected.
+picks it and does not return it in the response, so the panel reads the upstream log and matches
+entries by time — that is why it **appears a few seconds after** the request (a just-finished one
+may still show `—`). Both deployments work: docker mode reads the merged `docker logs`, native mode
+reads the upstream's stdout log file (the request table goes to stdout, tasks and warnings to
+stderr — reading the wrong stream fails silently and just leaves the column empty). When the log
+cannot be read the column stays `—`; nothing else is affected.
 
 The cache marker after the token count (green "cache N%" / amber "no cache hit") comes from the
 usage data the upstream returns; it tells you whether a repeated prefix is **actually hitting the

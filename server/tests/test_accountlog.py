@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import json
 import sys
 import tempfile
@@ -55,15 +56,59 @@ class ParseTest(unittest.TestCase):
         got = accountlog.parse_request_lines([LINE_CN, LINE_EN])
         self.assertEqual([g['ts'] for g in got], [TS_CN, TS_EN])
 
-    def test_skips_lines_without_docker_stamp(self) -> None:
-        """没有 docker 时间戳的行一律跳过（原生部署读日志文件时就是这种）。
+    def test_parses_native_line_without_docker_stamp(self) -> None:
+        """原生部署的日志行（**没有** docker 前缀）也要解析出来。
 
-        日志内容里那个 `HH:MM:SS` 精度只有秒、且是上游时区的墙钟——拿它去
-        匹配等于猜。宁可这条记录没有账号，也不能填一个错的上去。
+        早期只认带前缀的行，于是原生部署下一条都填不上 —— 界面表现就是
+        「账号列一直显示 —」，而且不报错。原生行里的 `HH:MM:SS` 是**本机
+        本地时间**（上游与面板同一台机器），按「今天该钟点」补出时间戳。
         """
         from server.services import accountlog
-        bare = LINE_CN.split(' ', 1)[1]     # 去掉时间戳前缀
-        self.assertEqual(accountlog.parse_request_lines([bare]), [])
+        bare = LINE_CN.split(' ', 1)[1]     # 去掉 docker 前缀，剩上游自己的表行
+        got = accountlog.parse_request_lines([bare])
+        self.assertEqual(len(got), 1, '原生行必须能解析')
+        self.assertEqual(got[0]['account'], '6509授(3a3a19b1)')
+        self.assertEqual(got[0]['model'], 'deepseek-v4.1-flash')
+
+    def test_native_timestamp_is_local_clock(self) -> None:
+        """原生行的时间戳取**本地**钟点，不是 UTC 前缀那套。
+
+        两种口径混用会整体偏 8 小时（东八区），账号就会被填到 8 小时前那条
+        请求上 —— 界面上一切正常，只是名字是错的。
+        """
+        from server.services import accountlog
+        bare = LINE_CN.split(' ', 1)[1]
+        got = accountlog.parse_request_lines([bare])
+        expect = accountlog._clock_ts('14:58:13')
+        self.assertEqual(got[0]['ts'], expect)
+        # 与 docker 前缀（UTC）解析出的值不同，差的正是时区偏移
+        self.assertNotEqual(got[0]['ts'], TS_CN)
+
+    def test_native_line_from_yesterday_rolls_back_a_day(self) -> None:
+        """跨零点读到**昨天**的尾巴时，日期要往前挪一天。
+
+        否则「今天 23:50」会被算成 24 小时之后，永远匹配不上；更糟的是它
+        不会报错，只是那些行永远没有账号。
+        """
+        from server.services import accountlog
+        now = datetime.datetime(2026, 9, 28, 0, 5, 0).timestamp()
+        ts = accountlog._clock_ts('23:50:00', now)
+        self.assertEqual(
+            datetime.datetime.fromtimestamp(ts).strftime('%Y-%m-%d %H:%M'),
+            '2026-09-27 23:50',
+        )
+        # 同一时刻的「今天」钟点仍按今天算
+        ts2 = accountlog._clock_ts('00:04:00', now)
+        self.assertEqual(
+            datetime.datetime.fromtimestamp(ts2).strftime('%Y-%m-%d %H:%M'),
+            '2026-09-28 00:04',
+        )
+
+    def test_clock_rejects_garbage(self) -> None:
+        """解析不了就返回 None（调用方跳过这行，不猜）。"""
+        from server.services import accountlog
+        self.assertIsNone(accountlog._clock_ts('99:99:99'))
+        self.assertIsNone(accountlog._clock_ts(''))
 
     def test_skips_non_chat_lines(self) -> None:
         """上游日志里混着调度器/池状态等行，不能被当成请求。"""

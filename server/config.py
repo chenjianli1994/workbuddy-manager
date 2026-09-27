@@ -48,8 +48,16 @@ WB2API_START_SCRIPT = Path(_env(
 WB2API_STOP_SCRIPT = Path(_env(
     'WB2API_STOP_SCRIPT', str(UPSTREAM_DIR / 'stop-workbuddy2api.cmd'),
 ))
+# 上游的**两个日志流**。原生部署下它们是两个文件（见上游
+# start-workbuddy2api.cmd 的重定向）：对话请求表走 **stdout**，任务调度与告警走
+# **stderr**（Go 的 log 包默认写 stderr）。所以读日志的组件必须选对流 ——
+# 拿 stderr 去找请求行会一条都找不到，而且不报错（界面表现就是「账号列一直是空的」）。
+# docker 模式不用区分：`docker logs` 把两个流合并返回。
 WB2API_LOG_FILE = Path(_env(
     'WB2API_LOG_FILE', str(UPSTREAM_DIR / 'data' / 'server.err.log'),
+))
+WB2API_LOG_OUT_FILE = Path(_env(
+    'WB2API_LOG_OUT_FILE', str(UPSTREAM_DIR / 'data' / 'server.out.log'),
 ))
 
 # 本管理端数据
