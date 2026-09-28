@@ -273,10 +273,10 @@ class RefreshCreditsReportsTodayGain(unittest.TestCase):
 
         self._orig_list = accounts.wb2api.list_auth_accounts
         self._orig_read = accounts.wb2api.read_account_file
-        accounts.wb2api.list_auth_accounts = lambda: [  # type: ignore[assignment]
+        accounts.wb2api.list_auth_accounts = lambda *_a, **_k: [  # type: ignore[assignment]
             {'file': '89374120.json', 'uid': '89374120', 'nickname': '甲'}
         ]
-        accounts.wb2api.read_account_file = lambda f: {  # type: ignore[assignment]
+        accounts.wb2api.read_account_file = lambda f, *_a, **_k: {  # type: ignore[assignment]
             'account': {'uid': '89374120', 'nickname': '甲', 'enterpriseId': ''},
             'auth': {'accessToken': 'tok', 'domain': '', 'realm': 'cn'},
         }

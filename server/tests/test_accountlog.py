@@ -409,7 +409,9 @@ class ListAccountsCallsTodayTest(unittest.TestCase):
     def _list(self) -> dict:
         from server.routers import accounts as A
 
-        async def no_status() -> dict:
+        async def no_status(**kwargs: object) -> dict:
+            # 多分组后 list_accounts 会带 base_url 调上游（每个分组一套实例）；
+            # 这个桩只关心「不打真实上游」，参数照收。
             return {}
 
         # 上游状态这段是旁路（列表主要看本地账号文件）：这里不打真实上游，
