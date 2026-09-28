@@ -1461,5 +1461,18 @@
     "autoCopyFailed": "自動コピーに失敗しました",
     "autoCopyFailedDetail": "前の画面に戻って手動でコピーしてください（平文は一度しか表示されません）",
     "alreadyWithKey": "すでに受け取り済みです（これがあなたの分です）"
+  },
+  "version": {
+    "unknown": "バージョン不明",
+    "badgeUpdate": "更新あり",
+    "checking": "バージョン状態：確認中…",
+    "managerLatest": "管理パネル {cur}：最新です",
+    "managerUpdate": "管理パネル {cur} → {latest}：更新があります",
+    "upstreamLatest": "上流 {cur}：最新です",
+    "upstreamUpdate": "上流 {cur} → {latest}：更新があります（{n} コミット先行）",
+    "openSettings": "クリックで「設定 → システム更新」を開き、詳細を確認して更新できます",
+    "managerUnknown": "管理パネル {cur}：確認できません —— {msg}",
+    "upstreamUnknown": "上流 {cur}：確認できません —— {msg}",
+    "checkedAt": "前回の確認：{when}（結果は 6 時間キャッシュ）"
   }
 }

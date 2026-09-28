@@ -392,11 +392,59 @@ MANAGER_REPO = os.environ.get('WB_MANAGER_REPO') or 'ithtelab/workbuddy-manager'
 _upstream_api_repo_cache: str | None = None
 
 
+def _gh_token() -> str:
+    """GitHub token（可选）。作用只有一个：把未认证的 **60 次/小时/IP** 提到 5000。
+
+    实测撞过：本机出口 IP 与别人共享，未认证时 `/releases/latest` 直接 403
+    （`API rate limit exceeded`），界面于是只能显示上一次成功的结果。公开仓库
+    只需一个只读 classic token（无任何 scope），放环境变量即可，不写进仓库。
+    """
+    return (os.environ.get('WB_GITHUB_TOKEN') or os.environ.get('GITHUB_TOKEN') or '').strip()
+
+
+def _gh_error_text(exc: urllib.error.HTTPError) -> str:
+    """把 GitHub 的 HTTP 错误翻译成能指导下一步的说明。
+
+    403 在 GitHub 上有两种含义，界面必须区分（否则用户不知道是「等一会儿」还是
+    「去配 token」）：限流时响应体会写 `rate limit exceeded`，其余 403 是拒绝访问。
+    """
+    if exc.code == 404:
+        return '未找到 Release'
+    if exc.code == 403:
+        return 'HTTP 403（GitHub 限流：未认证每小时 60 次；可配置 WB_GITHUB_TOKEN）'
+    return f'HTTP {exc.code}'
+
+
+def _gh_exc_text(exc: Exception) -> str:
+    """把 urllib 的异常文本收拾成人话。
+
+    原始文本形如 `<urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred
+    in violation of protocol`，直接塞进界面提示只会让人以为面板坏了。这里剥掉
+    包装、把最常见的两类网络故障说清楚（其余保留前 80 字，便于排查）。
+    """
+    text = str(exc)
+    m = re.search(r'<urlopen error (.*)>', text)
+    if m:
+        text = m.group(1)
+    low = text.lower()
+    if 'ssl' in low or 'handshake' in low:
+        return '网络不可达（SSL/TLS 握手失败，常见于代理/加速器不可用）'
+    if 'timed out' in low or 'timeout' in low:
+        return '网络超时'
+    if 'name or service not known' in low or 'getaddrinfo' in low:
+        return '域名解析失败'
+    return text[:80]
+
+
 def _gh_get(url: str, timeout: int = 15) -> object:
-    req = urllib.request.Request(url, headers={
+    headers = {
         'Accept': 'application/vnd.github+json',
         'User-Agent': 'workbuddy-manager-updater',
-    })
+    }
+    token = _gh_token()
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode('utf-8'))
 
@@ -542,9 +590,9 @@ def _fetch_remote_versions() -> dict:
             result['manager']['latest'] = str(rel.get('tag_name') or '')
             result['manager']['url'] = str(rel.get('html_url') or '')
     except urllib.error.HTTPError as exc:
-        result['manager']['error'] = '未找到 Release' if exc.code == 404 else f'HTTP {exc.code}'
+        result['manager']['error'] = _gh_error_text(exc)
     except Exception as exc:  # noqa: BLE001
-        result['manager']['error'] = str(exc)[:120]
+        result['manager']['error'] = _gh_exc_text(exc)
 
     # 上游：默认分支最新提交
     slug = _upstream_api_slug()
@@ -563,9 +611,9 @@ def _fetch_remote_versions() -> dict:
             if local_full and not head_sha.startswith(local_full) and not local_full.startswith(head_sha):
                 result['upstream'].update(_fetch_upstream_changes(slug, local_full, head_sha))
     except urllib.error.HTTPError as exc:
-        result['upstream']['error'] = f'HTTP {exc.code}'
+        result['upstream']['error'] = _gh_error_text(exc)
     except Exception as exc:  # noqa: BLE001
-        result['upstream']['error'] = str(exc)[:120]
+        result['upstream']['error'] = _gh_exc_text(exc)
 
     return result
 

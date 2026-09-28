@@ -1461,5 +1461,18 @@
     "autoCopyFailed": "自動複製失敗",
     "autoCopyFailedDetail": "請回到上一步手動複製 —— 明文只顯示這一次",
     "alreadyWithKey": "你已經領過了，這是你的那份"
+  },
+  "version": {
+    "unknown": "版本未知",
+    "badgeUpdate": "有更新",
+    "checking": "版本狀態：偵測中…",
+    "managerLatest": "管理端 {cur}：已是最新",
+    "managerUpdate": "管理端 {cur} → {latest}：有更新",
+    "upstreamLatest": "上游 {cur}：已是最新",
+    "upstreamUpdate": "上游 {cur} → {latest}：有更新（領先 {n} 個提交）",
+    "openSettings": "點擊開啟「設定 → 系統更新」查看詳情並視需要更新",
+    "managerUnknown": "管理端 {cur}：無法確認 —— {msg}",
+    "upstreamUnknown": "上游 {cur}：無法確認 —— {msg}",
+    "checkedAt": "上次偵測：{when}（結果快取 6 小時）"
   }
 }

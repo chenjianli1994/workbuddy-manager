@@ -21,6 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from server.services import updater  # noqa: E402
 
+_ROOT = Path(__file__).resolve().parents[2]
+
 
 class UpdateLanded(unittest.TestCase):
     def setUp(self) -> None:
@@ -184,3 +186,130 @@ class UpstreamChanges(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class GithubApiAuth(unittest.TestCase):
+    """GitHub API 的认证与错误文案。
+
+    为什么值得钉：未认证只有 **60 次/小时/IP**，实测撞到 403
+    （`API rate limit exceeded for <ip>`）后，界面只能拿上一次缓存的结果显示，
+    而 403 有「限流」与「没权限」两种含义 —— 用户需要知道该等一会儿还是去配 token。
+    """
+
+    def setUp(self) -> None:
+        self._orig_urlopen = updater.urllib.request.urlopen
+        self._orig_env = {k: updater.os.environ.get(k) for k in
+                          ('WB_GITHUB_TOKEN', 'GITHUB_TOKEN')}
+
+    def tearDown(self) -> None:
+        updater.urllib.request.urlopen = self._orig_urlopen
+        for k, v in self._orig_env.items():
+            if v is None:
+                updater.os.environ.pop(k, None)
+            else:
+                updater.os.environ[k] = v
+
+    def _capture(self) -> dict:
+        """替换 urlopen，返回它收到的 Request 头。"""
+        seen: dict = {}
+
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b'{"tag_name": "v1.2.3"}'
+
+        def fake(req, timeout=None):  # type: ignore[no-untyped-def]
+            seen['headers'] = {k.lower(): v for k, v in req.header_items()}
+            seen['url'] = req.full_url
+            return _Resp()
+
+        updater.urllib.request.urlopen = fake  # type: ignore[assignment]
+        return seen
+
+    def test_token_sent_when_configured(self) -> None:
+        updater.os.environ['WB_GITHUB_TOKEN'] = 'ghp_demo'
+        seen = self._capture()
+        updater._gh_get('https://api.github.com/repos/x/y/releases/latest')
+        self.assertEqual(seen['headers'].get('authorization'), 'Bearer ghp_demo')
+
+    def test_no_auth_header_without_token(self) -> None:
+        updater.os.environ.pop('WB_GITHUB_TOKEN', None)
+        updater.os.environ.pop('GITHUB_TOKEN', None)
+        seen = self._capture()
+        updater._gh_get('https://api.github.com/repos/x/y/releases/latest')
+        self.assertNotIn('authorization', seen['headers'],
+                         '没配 token 时不该编一个空 Authorization 头')
+
+    def test_github_token_env_fallback(self) -> None:
+        """也认标准的 GITHUB_TOKEN（CI/服务器上通常已经有这个变量）。"""
+        updater.os.environ.pop('WB_GITHUB_TOKEN', None)
+        updater.os.environ['GITHUB_TOKEN'] = 'ghs_ci'
+        seen = self._capture()
+        updater._gh_get('https://api.github.com/repos/x/y/releases/latest')
+        self.assertEqual(seen['headers'].get('authorization'), 'Bearer ghs_ci')
+
+    def test_403_message_says_rate_limit_and_token(self) -> None:
+        """403 不能只说「HTTP 403」：那看不出是限流还是没权限、更不知道怎么修。"""
+        import urllib.error
+        msg = updater._gh_error_text(urllib.error.HTTPError(
+            'https://api.github.com/x', 403, 'Forbidden', {}, None))
+        self.assertIn('403', msg)
+        self.assertIn('WB_GITHUB_TOKEN', msg)
+
+    def test_404_message_is_about_missing_release(self) -> None:
+        """404 = 仓库没有 Release（还没发过版），不是限流，别混成一句。"""
+        import urllib.error
+        msg = updater._gh_error_text(urllib.error.HTTPError(
+            'https://api.github.com/x', 404, 'Not Found', {}, None))
+        self.assertNotIn('限流', msg)
+
+
+class VersionBadgeContractTest(unittest.TestCase):
+    """顶栏版本徽章的契约（用户反馈：看不到当前版本、也不知道有没有新版）。
+
+    颜色即结论：绿=已是最新、橙=有更新、灰=还没查出结果（未检测/失败）。
+    灰必须是**独立**的一档 —— 把「查不到」画成绿色等于撒谎。
+    """
+
+    def _badge(self) -> str:
+        return (_ROOT / 'web' / 'components' / 'common' / 'layout' / 'VersionBadge.tsx').read_text(
+            encoding='utf-8')
+
+    def test_rendered_on_every_page(self) -> None:
+        layout = (_ROOT / 'web' / 'app' / '(main)' / 'layout.tsx').read_text(encoding='utf-8')
+        self.assertIn('VersionBadge', layout, '版本徽章没挂到主布局上（那就又藏起来了）')
+
+    def test_reads_both_current_version_and_update_check(self) -> None:
+        src = self._badge()
+        self.assertIn('systemApi.versions()', src, '没取当前版本')
+        self.assertIn('systemApi.checkUpdate()', src, '没查有没有新版本')
+        self.assertIn('has_any', src, '没读「任一有更新」这个判据')
+
+    def test_three_colour_states(self) -> None:
+        src = self._badge()
+        self.assertIn('emerald', src, '缺少「已是最新」的绿色')
+        self.assertIn('amber', src, '缺少「有更新」的橙色')
+        self.assertIn('bg-muted', src, '缺少「未知」的中性色')
+        # 绿色只在**确认**过、且没有一侧查不动时用；橙/绿/灰三档的判据都要在
+        # （折叠空白后再断言，免得被换行/缩进绊住）
+        flat = ' '.join(src.split())
+        self.assertIn('check && !unchecked ? ', flat,
+                      '绿色没有以「确实查过、且没有查询失败」为前提')
+        self.assertIn('manager.error', flat, '没有把「管理端查不动」算进未知')
+        self.assertIn('upstream.error', flat, '没有把「上游查不动」算进未知')
+
+    def test_tooltip_explains_each_side(self) -> None:
+        """悬停要分开说管理端与上游，并给出失败原因（403 限流与仓库不存在处置不同）。"""
+        src = self._badge()
+        for key in ('version.managerLatest', 'version.managerUpdate',
+                    'version.upstreamLatest', 'version.upstreamUpdate'):
+            self.assertIn(key, src, f'缺少 {key}')
+        # 「查不动」要独立表述：不能说成「已是最新」（403 限流与真没更新是两件事）
+        for key in ('version.managerUnknown', 'version.upstreamUnknown'):
+            self.assertIn(key, src, f'缺少 {key}')
+        self.assertIn('manager.error', src, '没有把检测失败原因带出来')
+

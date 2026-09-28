@@ -310,6 +310,22 @@ upstream repo is gone, and its source is now maintained here.
 
 <img src="docs/images/keys.png" alt="API keys" width="100%" />
 
+### Version & updates
+> A **version badge** sits in the top-right corner: green = up to date, orange = update
+> available, grey = not checked yet / check failed
+
+Hover shows both sides separately — the **panel** (this repo's releases) and the **upstream**
+(workbuddy2api's default-branch commit) — with their latest version and commit subject; click
+through to Settings → Updates to update.
+
+Checks go through the GitHub API and are cached for 6 hours. **Unauthenticated access is only
+60 requests/hour/IP**, which is easily exhausted (the badge then says `HTTP 403 (GitHub rate
+limit)` and keeps showing the previous result); set a read-only token to get 5,000/hour:
+
+```bash
+WB_GITHUB_TOKEN=ghp_xxx     # or the standard GITHUB_TOKEN
+```
+
 ### Request logs
 > Filter by time / key / status / model / IP, with **the account actually used**, **time to first token**, total latency, tokens and **prompt-cache hits**
 

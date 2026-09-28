@@ -1485,5 +1485,18 @@
     "autoCopyFailed": "Auto-copy failed",
     "autoCopyFailedDetail": "Go back and copy it manually — the key is shown only once",
     "alreadyWithKey": "You've already claimed — here's yours"
+  },
+  "version": {
+    "unknown": "version ?",
+    "badgeUpdate": "update",
+    "checking": "Version: checking…",
+    "managerLatest": "Panel {cur}: up to date",
+    "managerUpdate": "Panel {cur} → {latest}: update available",
+    "upstreamLatest": "Upstream {cur}: up to date",
+    "upstreamUpdate": "Upstream {cur} → {latest}: update available ({n} commits ahead)",
+    "openSettings": "Click to open Settings → Updates for details",
+    "managerUnknown": "Panel {cur}: cannot confirm — {msg}",
+    "upstreamUnknown": "Upstream {cur}: cannot confirm — {msg}",
+    "checkedAt": "Last checked: {when} (cached for 6 hours)"
   }
 }

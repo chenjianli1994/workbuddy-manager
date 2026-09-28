@@ -1461,5 +1461,18 @@
     "autoCopyFailed": "자동 복사 실패",
     "autoCopyFailedDetail": "이전 화면으로 돌아가 직접 복사해 주세요 — 평문은 한 번만 표시됩니다",
     "alreadyWithKey": "이미 받았습니다 — 이것이 내 몫입니다"
+  },
+  "version": {
+    "unknown": "버전 미확인",
+    "badgeUpdate": "업데이트",
+    "checking": "버전 상태: 확인 중…",
+    "managerLatest": "패널 {cur}: 최신입니다",
+    "managerUpdate": "패널 {cur} → {latest}: 업데이트 있음",
+    "upstreamLatest": "업스트림 {cur}: 최신입니다",
+    "upstreamUpdate": "업스트림 {cur} → {latest}: 업데이트 있음({n}개 커밋 앞섬)",
+    "openSettings": "클릭하여 「설정 → 시스템 업데이트」에서 자세히 확인하고 업데이트하세요",
+    "managerUnknown": "패널 {cur}: 확인할 수 없음 — {msg}",
+    "upstreamUnknown": "업스트림 {cur}: 확인할 수 없음 — {msg}",
+    "checkedAt": "마지막 확인: {when}(결과 6시간 캐시)"
   }
 }

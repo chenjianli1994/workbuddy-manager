@@ -1252,5 +1252,18 @@
     "autoCopyFailed": "自动复制失败",
     "autoCopyFailedDetail": "请回到上一步手动复制 —— 明文只显示这一次",
     "alreadyWithKey": "你已经领过了，这是你的那份"
+  },
+  "version": {
+    "unknown": "版本未知",
+    "badgeUpdate": "有更新",
+    "checking": "版本状态：正在检测…",
+    "managerLatest": "管理端 {cur}：已是最新",
+    "managerUpdate": "管理端 {cur} → {latest}：有更新",
+    "upstreamLatest": "上游 {cur}：已是最新",
+    "upstreamUpdate": "上游 {cur} → {latest}：有更新（领先 {n} 个提交）",
+    "openSettings": "点击打开「设置 → 系统更新」查看详情并按需更新",
+    "managerUnknown": "管理端 {cur}：无法确认 —— {msg}",
+    "upstreamUnknown": "上游 {cur}：无法确认 —— {msg}",
+    "checkedAt": "上次检测：{when}（结果缓存 6 小时）"
   }
 }

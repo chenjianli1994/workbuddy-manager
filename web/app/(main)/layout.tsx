@@ -3,6 +3,7 @@
 import {memo, useEffect} from 'react';
 import {useRouter} from 'next/navigation';
 import {ManagementBar} from '@/components/common/layout/ManagementBar';
+import {VersionBadge} from '@/components/common/layout/VersionBadge';
 import {LanguageToggle} from '@/components/common/layout/LanguageToggle';
 import {RealmToggle} from '@/components/common/layout/RealmToggle';
 import {RealmProvider} from '@/lib/realm-context';
@@ -36,6 +37,9 @@ export default function MainLayout({
                   移动端只显示图标（compact），避免窄屏被它占掉一行。
                 */}
                 <div className="flex flex-wrap items-center justify-end gap-2">
+                  {/* 版本徽章放在最左：它是**信息**、不是控件，与右侧两个切换分开读；
+                      颜色即结论 —— 绿=最新、橙=有更新、灰=还没查出结果 */}
+                  <VersionBadge />
                   <LanguageToggle />
                   <RealmToggle />
                 </div>
