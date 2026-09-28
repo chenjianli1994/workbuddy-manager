@@ -386,6 +386,10 @@ def tail_log(lines: int = 80) -> str:
 # 避免每次打开页面都去请求；用户可手动强制刷新。
 _VERSION_CACHE_FILE = config.DATA_DIR / 'version-check.json'
 VERSION_CACHE_TTL = 6 * 3600          # 6 小时
+# 失败结果的缓存时长：**短得多**。网络抖动、限流、代理临时挂掉都会自愈，而按
+# 6 小时缓存失败会让界面「灰」上半天 —— 用户已经把网修好、甚至配好了 token，
+# 却还要等缓存过期。成功结果仍按 6 小时缓存（GitHub 额度只有 60 次/小时/IP）。
+VERSION_RETRY_TTL = 10 * 60
 UPSTREAM_API_REPO = os.environ.get('WB_UPSTREAM_API_REPO') or 'Sliverkiss/workbuddy2api'
 # 管理端仓库（owner/name），用于查询最新 Release
 MANAGER_REPO = os.environ.get('WB_MANAGER_REPO') or 'ithtelab/workbuddy-manager'
@@ -619,10 +623,17 @@ def _fetch_remote_versions() -> dict:
 
 
 def check_updates(force: bool = False) -> dict:
-    """检测是否有新版本。结果缓存 6 小时（GitHub 未认证 API 限流较严）。"""
+    """检测是否有新版本。成功结果缓存 6 小时、失败结果只缓存 10 分钟。
+
+    为什么要分开：GitHub 未认证额度只有 60 次/小时/IP，所以成功结果必须长缓存；
+    而失败（限流/网络不通）是**会自愈**的，长缓存等于让界面白灰 6 小时 ——
+    用户配好 token 或网络恢复后，本该立刻能看到真实状态。
+    """
     cache = _read_cache()
     age = time.time() - float(cache.get('checked_at') or 0)
-    if force or not cache or age > VERSION_CACHE_TTL:
+    failed = any((cache.get(side) or {}).get('error') for side in ('manager', 'upstream'))
+    ttl = VERSION_RETRY_TTL if failed else VERSION_CACHE_TTL
+    if force or not cache or age > ttl:
         fresh = _fetch_remote_versions()
         # 保留上次成功结果：临时网络故障不应让界面显示「未知」
         for key in ('manager', 'upstream'):

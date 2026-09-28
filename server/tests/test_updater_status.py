@@ -14,6 +14,7 @@ KillMode=control-group 会把更新进程（连同一个 cgroup 里的所有进�
 from __future__ import annotations
 
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -312,4 +313,58 @@ class VersionBadgeContractTest(unittest.TestCase):
         for key in ('version.managerUnknown', 'version.upstreamUnknown'):
             self.assertIn(key, src, f'缺少 {key}')
         self.assertIn('manager.error', src, '没有把检测失败原因带出来')
+
+class FailureCacheTtl(unittest.TestCase):
+    """失败结果的缓存时长要短得多（成功 6 小时 / 失败 10 分钟）。
+
+    为什么单独钉：网络抖动、限流、代理临时挂掉都会自愈。若失败也按 6 小时缓存，
+    用户把网修好、甚至配好了 token，界面还会「灰」上半天 —— 而这正是他刚动手
+    解决的问题，看起来就像改了没用。
+    """
+
+    def setUp(self) -> None:
+        self._orig_read = updater._read_cache
+        self._orig_fetch = updater._fetch_remote_versions
+        self._orig_write = updater._write_cache
+        self.calls = 0
+
+    def tearDown(self) -> None:
+        updater._read_cache = self._orig_read            # type: ignore[assignment]
+        updater._fetch_remote_versions = self._orig_fetch  # type: ignore[assignment]
+        updater._write_cache = self._orig_write          # type: ignore[assignment]
+
+    def _with_cache(self, age: float, error: str) -> bool:
+        """给定「上次检测距今 age 秒、错误字段为 error」的缓存，返回这次是否重新查了。"""
+        updater._read_cache = lambda: {                       # type: ignore[assignment]
+            'checked_at': int(time.time() - age),
+            'manager': {'latest': '', 'url': '', 'error': error},
+            'upstream': {'latest': '', 'date': '', 'subject': '', 'error': error},
+        }
+        updater._write_cache = lambda data: None              # type: ignore[assignment]
+
+        def fetch() -> dict:
+            self.calls += 1
+            return {'checked_at': int(time.time()),
+                    'manager': {'latest': '', 'url': '', 'error': ''},
+                    'upstream': {'latest': '', 'date': '', 'subject': '', 'error': ''}}
+
+        updater._fetch_remote_versions = fetch               # type: ignore[assignment]
+        self.calls = 0
+        updater.check_updates(force=False)
+        return self.calls == 1
+
+    def test_failed_result_retried_after_ten_minutes(self) -> None:
+        self.assertTrue(self._with_cache(updater.VERSION_RETRY_TTL + 30, 'HTTP 403'),
+                        '失败结果过了 10 分钟还不重试，界面会一直灰着')
+
+    def test_failed_result_not_retried_immediately(self) -> None:
+        """刚失败过就别立刻再打一次：额度本来就紧张。"""
+        self.assertFalse(self._with_cache(60, 'HTTP 403'))
+
+    def test_success_cached_for_six_hours(self) -> None:
+        self.assertFalse(self._with_cache(3600, ''),
+                         '成功结果不该按短 TTL 反复重查（未认证只有 60 次/小时）')
+
+    def test_retry_ttl_is_much_shorter(self) -> None:
+        self.assertLess(updater.VERSION_RETRY_TTL, updater.VERSION_CACHE_TTL / 10)
 

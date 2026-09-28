@@ -323,8 +323,13 @@ Checks go through the GitHub API and are cached for 6 hours. **Unauthenticated a
 limit)` and keeps showing the previous result); set a read-only token to get 5,000/hour:
 
 ```bash
-WB_GITHUB_TOKEN=ghp_xxx     # or the standard GITHUB_TOKEN
+WB_GITHUB_TOKEN=ghp_xxx     # or the standard GITHUB_TOKEN; goes in .env, restart the panel
 ```
+
+Create one under GitHub → Settings → Developer settings → Personal access tokens →
+Tokens (classic) (**no scopes needed** for public repositories), or a fine-grained token
+with `Public Repositories (read-only)`. Failures are cached for only 10 minutes
+(successes for 6 hours), so a recovered network or a new token shows up quickly.
 
 ### Request logs
 > Filter by time / key / status / model / IP, with **the account actually used**, **time to first token**, total latency, tokens and **prompt-cache hits**

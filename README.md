@@ -264,8 +264,13 @@
 5000 次/小时：
 
 ```bash
-WB_GITHUB_TOKEN=ghp_xxx     # 或标准的 GITHUB_TOKEN
+WB_GITHUB_TOKEN=ghp_xxx     # 或标准的 GITHUB_TOKEN；写进 .env 后重启面板生效
 ```
+
+生成方式：GitHub → Settings → Developer settings → Personal access tokens →
+Tokens (classic)（**无需勾选任何 scope**，公开仓库只读即可），或 Fine-grained 里选
+`Public Repositories (read-only)`。失败结果只缓存 10 分钟（成功才缓存 6 小时），
+所以网络恢复或配好 token 后很快就能看到真实状态。
 
 ### 请求日志
 > 按时间 / 密钥 / 状态 / 模型 / IP 筛选，含**实际调用账号**、**首字延迟**、总耗时、Token 计量与**提示词缓存命中**
