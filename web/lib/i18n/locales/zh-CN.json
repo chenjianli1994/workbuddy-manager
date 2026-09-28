@@ -1263,7 +1263,10 @@
     "upstreamUpdate": "上游 {cur} → {latest}：有更新（领先 {n} 个提交）",
     "openSettings": "点击打开「设置 → 系统更新」查看详情并按需更新",
     "managerUnknown": "管理端 {cur}：无法确认 —— {msg}",
+    "managerMissing": "管理端 {cur}：{msg}",
+    "refreshFailed": "（本次刷新失败：{msg}）",
     "upstreamUnknown": "上游 {cur}：无法确认 —— {msg}",
-    "checkedAt": "上次检测：{when}（结果缓存 6 小时）"
+    "upstreamMissing": "上游：{msg}",
+    "checkedAt": "上次检测：{when}（成功缓存 6 小时；失败 10 分钟后重试）"
   }
 }

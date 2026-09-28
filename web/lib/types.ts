@@ -890,6 +890,13 @@ export interface VersionSide {
   has_update: boolean;
   /** 检测失败原因 */
   error: string;
+  /**
+   * 这一侧「查不动」（GitHub 限流 / 网络不通），**不是**「查到了、但仓库不存在」。
+   * 界面据此决定要不要显示「无法确认」：仓库名配错这类**确定**的错误等多久都不会
+   * 变，若也算进来，徽章会因为一个永不消失的配置问题一直灰着 —— 用户看到的是
+   * 「功能坏了」，而不是「这里有个配置要改」。
+   */
+  unverifiable: boolean;
 }
 
 export interface ManagerVersion extends VersionSide {

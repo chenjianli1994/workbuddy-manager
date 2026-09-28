@@ -1472,7 +1472,10 @@
     "upstreamUpdate": "上游 {cur} → {latest}：有更新（領先 {n} 個提交）",
     "openSettings": "點擊開啟「設定 → 系統更新」查看詳情並視需要更新",
     "managerUnknown": "管理端 {cur}：無法確認 —— {msg}",
+    "managerMissing": "管理端 {cur}：{msg}",
+    "refreshFailed": "（本次重新整理失敗：{msg}）",
     "upstreamUnknown": "上游 {cur}：無法確認 —— {msg}",
-    "checkedAt": "上次偵測：{when}（結果快取 6 小時）"
+    "upstreamMissing": "上游：{msg}",
+    "checkedAt": "上次檢測：{when}（成功快取 6 小時；失敗 10 分鐘後重試）"
   }
 }

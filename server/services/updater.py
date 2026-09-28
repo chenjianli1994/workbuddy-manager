@@ -396,6 +396,12 @@ MANAGER_REPO = os.environ.get('WB_MANAGER_REPO') or 'ithtelab/workbuddy-manager'
 _upstream_api_repo_cache: str | None = None
 
 
+# 网络层失败的重试次数（不含首次）与退避基数：这台上位机的 TLS 偶发被掐断，
+# 重试一次基本就过；HTTP 错误不重试（见 _gh_get）。
+_GH_RETRIES = 2
+_GH_RETRY_SLEEP = 0.8
+
+
 def _gh_token() -> str:
     """GitHub token（可选）。作用只有一个：把未认证的 **60 次/小时/IP** 提到 5000。
 
@@ -406,17 +412,40 @@ def _gh_token() -> str:
     return (os.environ.get('WB_GITHUB_TOKEN') or os.environ.get('GITHUB_TOKEN') or '').strip()
 
 
-def _gh_error_text(exc: urllib.error.HTTPError) -> str:
+def _gh_error_text(exc: urllib.error.HTTPError, *, kind: str = 'release', slug: str = '') -> str:
     """把 GitHub 的 HTTP 错误翻译成能指导下一步的说明。
 
     403 在 GitHub 上有两种含义，界面必须区分（否则用户不知道是「等一会儿」还是
-    「去配 token」）：限流时响应体会写 `rate limit exceeded`，其余 403 是拒绝访问。
+    「去配 token」）：限流时响应体里写 `rate limit exceeded`，其余 403 是拒绝访问。
+
+    404 的含义取决于查的是什么对象：查 Release 是「这个仓库还没发过版」，查仓库
+    本身则是「仓库根本不在这里」—— 后者多半是仓库名配错了（上游默认值就是这种
+    情况），提示必须能直接看出这一点，否则会被当成偶发故障一直等它自愈。
     """
     if exc.code == 404:
-        return '未找到 Release'
+        if kind == 'repo':
+            return f'仓库 {slug} 不可访问（可能已改名或转为私有）'
+        return '该仓库还没有发布 Release'
     if exc.code == 403:
         return 'HTTP 403（GitHub 限流：未认证每小时 60 次；可配置 WB_GITHUB_TOKEN）'
     return f'HTTP {exc.code}'
+
+
+def _gh_error_kind(exc: Exception) -> str:
+    """把一次查询失败分成三类，供界面判断「要不要算无法确认」。
+
+    - `missing`：**确定的**回答 —— 仓库/Release 不存在。重试、等待、配 token 都
+      没用，是配置问题，不该让徽章一直显示「无法确认」；
+    - `limit`  ：额度用尽（403），配 token 或等到额度重置即可自愈；
+    - `network`：连接层故障（TLS 被掐断等），会自愈。
+    后两类才是「暂时查不动」，界面据此把徽章压成灰色。
+    """
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code == 404:
+            return 'missing'
+        if exc.code == 403:
+            return 'limit'
+    return 'network'
 
 
 def _gh_exc_text(exc: Exception) -> str:
@@ -441,6 +470,16 @@ def _gh_exc_text(exc: Exception) -> str:
 
 
 def _gh_get(url: str, timeout: int = 15) -> object:
+    """请求 GitHub API；**网络层失败重试两次**，HTTP 错误直接上抛。
+
+    为什么要重试：这类主机上 api.github.com 的 TLS 会偶发被掐断
+    （实测同一 URL 5 次里 3 次 `SSL: UNEXPECTED_EOF_WHILE_READING`，而同一时刻
+    curl 拿到的是正常响应）。这种抖动重试一次基本就能过，而**不重试**的代价是
+    徽章显示「无法确认」——用户看到的是「检查更新坏了」。
+
+    HTTP 错误（403 限流 / 404 没发过 Release）是**确定的回答**，重试毫无意义，
+    直接上抛，由调用方翻译成人话（见 `_gh_error_text`）。
+    """
     headers = {
         'Accept': 'application/vnd.github+json',
         'User-Agent': 'workbuddy-manager-updater',
@@ -449,8 +488,19 @@ def _gh_get(url: str, timeout: int = 15) -> object:
     if token:
         headers['Authorization'] = f'Bearer {token}'
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode('utf-8'))
+    last: Exception | None = None
+    for attempt in range(_GH_RETRIES + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode('utf-8'))
+        except urllib.error.HTTPError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            if attempt < _GH_RETRIES:
+                time.sleep(_GH_RETRY_SLEEP * (attempt + 1))
+    assert last is not None
+    raise last
 
 
 def _upstream_api_slug() -> str:
@@ -583,8 +633,8 @@ def _fetch_remote_versions() -> dict:
     """向 GitHub 查询管理端与上游的最新版本（不做缓存判断）。"""
     result: dict = {
         'checked_at': int(time.time()),
-        'manager': {'latest': '', 'url': '', 'error': ''},
-        'upstream': {'latest': '', 'date': '', 'subject': '', 'error': ''},
+        'manager': {'latest': '', 'url': '', 'error': '', 'error_kind': ''},
+        'upstream': {'latest': '', 'date': '', 'subject': '', 'error': '', 'error_kind': ''},
     }
 
     # 管理端：最新 Release
@@ -595,8 +645,10 @@ def _fetch_remote_versions() -> dict:
             result['manager']['url'] = str(rel.get('html_url') or '')
     except urllib.error.HTTPError as exc:
         result['manager']['error'] = _gh_error_text(exc)
+        result['manager']['error_kind'] = _gh_error_kind(exc)
     except Exception as exc:  # noqa: BLE001
         result['manager']['error'] = _gh_exc_text(exc)
+        result['manager']['error_kind'] = _gh_error_kind(exc)
 
     # 上游：默认分支最新提交
     slug = _upstream_api_slug()
@@ -615,9 +667,11 @@ def _fetch_remote_versions() -> dict:
             if local_full and not head_sha.startswith(local_full) and not local_full.startswith(head_sha):
                 result['upstream'].update(_fetch_upstream_changes(slug, local_full, head_sha))
     except urllib.error.HTTPError as exc:
-        result['upstream']['error'] = _gh_error_text(exc)
+        result['upstream']['error'] = _gh_error_text(exc, kind='repo', slug=slug)
+        result['upstream']['error_kind'] = _gh_error_kind(exc)
     except Exception as exc:  # noqa: BLE001
         result['upstream']['error'] = _gh_exc_text(exc)
+        result['upstream']['error_kind'] = _gh_error_kind(exc)
 
     return result
 
@@ -635,10 +689,13 @@ def check_updates(force: bool = False) -> dict:
     ttl = VERSION_RETRY_TTL if failed else VERSION_CACHE_TTL
     if force or not cache or age > ttl:
         fresh = _fetch_remote_versions()
-        # 保留上次成功结果：临时网络故障不应让界面显示「未知」
+        # 保留上次成功结果：临时网络故障不该把已知信息也抹掉（版本号还在，只是「旧」）
         for key in ('manager', 'upstream'):
             if fresh[key].get('error') and cache.get(key, {}).get('latest'):
-                fresh[key] = {**cache[key], 'error': fresh[key]['error']}
+                fresh[key] = {**cache[key], 'error': fresh[key]['error'],
+                              # kind 必须用**这次**的：保留旧值会出现「error 写着 403 限流、
+                              # kind 却是空的」这种自相矛盾的状态，界面据此判定「已确认」
+                              'error_kind': fresh[key].get('error_kind', '')}
         _write_cache(fresh)
         cache = fresh
 
@@ -664,6 +721,9 @@ def check_updates(force: bool = False) -> dict:
             'has_update': manager_has,
             'url': str(cache.get('manager', {}).get('url') or ''),
             'error': str(cache.get('manager', {}).get('error') or ''),
+            # 「查不动」与「查到了、但仓库不存在」不是一回事：前者是暂时性故障，
+            # 界面必须说「无法确认」；后者是配置问题，等多久都不会变。
+            'unverifiable': str(cache.get('manager', {}).get('error_kind') or '') in ('limit', 'network'),
             'repo': MANAGER_REPO,
         },
         'upstream': {
@@ -679,6 +739,7 @@ def check_updates(force: bool = False) -> dict:
             'changes': cache.get('upstream', {}).get('changes') or [],
             'truncated': bool(cache.get('upstream', {}).get('truncated')),
             'error': str(cache.get('upstream', {}).get('error') or ''),
+            'unverifiable': str(cache.get('upstream', {}).get('error_kind') or '') in ('limit', 'network'),
             'repo': _upstream_api_slug(),
         },
         'has_any': manager_has or upstream_has,

@@ -1472,7 +1472,10 @@
     "upstreamUpdate": "上流 {cur} → {latest}：更新があります（{n} コミット先行）",
     "openSettings": "クリックで「設定 → システム更新」を開き、詳細を確認して更新できます",
     "managerUnknown": "管理パネル {cur}：確認できません —— {msg}",
+    "managerMissing": "管理側 {cur}：{msg}",
+    "refreshFailed": "（今回の再取得に失敗：{msg}）",
     "upstreamUnknown": "上流 {cur}：確認できません —— {msg}",
-    "checkedAt": "前回の確認：{when}（結果は 6 時間キャッシュ）"
+    "upstreamMissing": "アップストリーム：{msg}",
+    "checkedAt": "前回の確認：{when}（成功は 6 時間キャッシュ、失敗は 10 分後に再試行）"
   }
 }

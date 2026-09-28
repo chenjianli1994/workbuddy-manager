@@ -1496,7 +1496,10 @@
     "upstreamUpdate": "Upstream {cur} → {latest}: update available ({n} commits ahead)",
     "openSettings": "Click to open Settings → Updates for details",
     "managerUnknown": "Panel {cur}: cannot confirm — {msg}",
+    "managerMissing": "Panel {cur}: {msg}",
+    "refreshFailed": "(refresh failed: {msg})",
     "upstreamUnknown": "Upstream {cur}: cannot confirm — {msg}",
-    "checkedAt": "Last checked: {when} (cached for 6 hours)"
+    "upstreamMissing": "Upstream: {msg}",
+    "checkedAt": "Last checked: {when} (success cached for 6h; failures retried after 10 min)"
   }
 }

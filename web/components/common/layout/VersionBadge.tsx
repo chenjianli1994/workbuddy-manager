@@ -50,9 +50,11 @@ export function VersionBadge() {
   }, []);
 
   const hasUpdate = check?.has_any === true;
-  // 有一侧查不动（网络不通 / GitHub 限流）时**不能**报绿：绿的意思是「查过了，是最新」，
+  // 有一侧**查不动**（网络不通 / GitHub 限流）时不能报绿：绿的意思是「查过了，是最新」，
   // 而查不动只能说明不知道 —— 这个区别很重要，否则用户会以为永远不需要更新。
-  const unchecked = !!check && (!!check.manager.error || !!check.upstream.error);
+  // 判据是 `unverifiable` 而非「有没有 error」：仓库名配错（404）也是 error，但那是
+  // **确定的**结论，等多久都不会变，算成「无法确认」会让徽章因配置问题永远灰着。
+  const unchecked = !!check && (check.manager.unverifiable || check.upstream.unverifiable);
   // 颜色即结论：橙=有更新，绿=查过了且是最新，灰=还没查出结果（未检测/查询失败）
   const tone = hasUpdate
     ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
@@ -66,16 +68,21 @@ export function VersionBadge() {
   if (check) {
     const m = check.manager;
     lines.push(
-      m.error
-        ? t('version.managerUnknown', {cur: m.current, msg: m.error})
-        : m.has_update
-          ? t('version.managerUpdate', {cur: m.current, latest: m.latest})
-          : t('version.managerLatest', {cur: m.current}),
+      m.has_update
+        ? t('version.managerUpdate', {cur: m.current, latest: m.latest})
+        : m.latest
+          ? t('version.managerLatest', {cur: m.current})
+          : t(m.unverifiable ? 'version.managerUnknown' : 'version.managerMissing', {
+              cur: m.current,
+              msg: m.error || t('version.unknown'),
+            }),
     );
+    // 有数据、但这次没查成：先把已知的版本号给出来，再补一句这是**上一次**的结果 ——
+    // 否则「已是最新」会被当成刚刚确认过的结论（额度 60 次/小时时这是常态）。
+    if (m.error && m.latest) lines.push(t('version.refreshFailed', {msg: m.error}));
+
     const up = check.upstream;
-    if (up.error) {
-      lines.push(t('version.upstreamUnknown', {cur: up.current || t('version.unknown'), msg: up.error}));
-    } else if (up.current || up.latest) {
+    if (up.current || up.latest) {
       lines.push(
         up.has_update
           ? t('version.upstreamUpdate', {
@@ -84,6 +91,14 @@ export function VersionBadge() {
               n: up.ahead ?? 0,
             })
           : t('version.upstreamLatest', {cur: up.current || t('version.unknown')}),
+      );
+      if (up.error) lines.push(t('version.refreshFailed', {msg: up.error}));
+    } else {
+      // 查不动说「无法确认」；「仓库不存在」是**确定**的结论，直接说这件事（该去改配置）
+      lines.push(
+        up.unverifiable
+          ? t('version.upstreamUnknown', {cur: up.current || t('version.unknown'), msg: up.error})
+          : t('version.upstreamMissing', {msg: up.error}),
       );
     }
     if (check.checked_at) lines.push(t('version.checkedAt', {when: fmtDateTime(check.checked_at)}));

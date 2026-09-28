@@ -1472,7 +1472,10 @@
     "upstreamUpdate": "업스트림 {cur} → {latest}: 업데이트 있음({n}개 커밋 앞섬)",
     "openSettings": "클릭하여 「설정 → 시스템 업데이트」에서 자세히 확인하고 업데이트하세요",
     "managerUnknown": "패널 {cur}: 확인할 수 없음 — {msg}",
+    "managerMissing": "관리자 {cur}: {msg}",
+    "refreshFailed": "(이번 새로 고침 실패: {msg})",
     "upstreamUnknown": "업스트림 {cur}: 확인할 수 없음 — {msg}",
-    "checkedAt": "마지막 확인: {when}(결과 6시간 캐시)"
+    "upstreamMissing": "업스트림: {msg}",
+    "checkedAt": "마지막 확인: {when} (성공 시 6시간 캐시, 실패 시 10분 후 재시도)"
   }
 }
