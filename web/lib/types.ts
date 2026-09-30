@@ -76,7 +76,18 @@ export interface Account {
   /** 连续失败计数（降权进度：达阈值即降权，成功后清零） */
   consecutive_fails?: number | null;
   last_success?: string | null;
-  last_used?: number | null;
+  /**
+   * 最近一次**被调度器选中**的时刻（epoch 秒）；`null` = 没有记录。
+   *
+   * 数据源是本端请求日志里该账号的 `MAX(ts)`，与 `calls_today` 同一张表、同一套
+   * 归一化 —— 含失败的请求（回答的是「这个号被选中过没有」，不是「成功过没有」，
+   * 后者是上面的 `success_count` / `last_success`）。
+   *
+   * `null` 与 `0` 必须分开：`request_logs` 只留 90 天，没有记录 = **不知道**它
+   * 上次被调用是什么时候，不是「1970 年调用过」。排序时这批沉到最后、显示「—」；
+   * 用 0 冒充会让它们排到最前面，看着像刚被调用过。
+   */
+  last_called?: number | null;
   source: 'file' | 'pool';
   /**
    * 该账号是否出现在上游账号池里（`/status.accounts`）。

@@ -16,9 +16,14 @@
  *     看起来像数据丢了；
  *   · 搜索把 `uid` 当子串匹配到别的字段上 → 搜出一堆不相干的号。
  * 四条都不会报错。
+ *
+ * 另有「最近调用」排序：它把**没有调用记录**的账号排到最后（而不是当成 0
+ * 排最前）。请求日志只留 90 天，所以「没有记录」是常态而不是异常，判错会让
+ * 一整天没接过活的号排到刚被用过的号前面。
  */
 import {
   groupCounts,
+  lastCalledOf,
   matchesQuery,
   paginate,
   selectAccounts,
@@ -126,6 +131,65 @@ check(
   files(selectAccounts(pool, {q: '', group: 'all', sort: 'credits'}, deps)),
   ['c', 'a', 'd', 'b'],
 );
+
+/* ── selectAccounts：按「最近被调用」排序 ─────────────────────── */
+
+// 时间戳用 epoch 秒（后端 `last_called` 就是这个单位），故意取真实量级，
+// 免得写个 1/2/3 之后误以为换成毫秒也照样过
+const T = 1_760_000_000;
+const called = [
+  acct('old', {last_called: T - 86400}), // 一天前
+  acct('new', {last_called: T - 60}), // 一分钟前
+  acct('never', {last_called: null}), // 查不到记录（90 天前的日志已清理）
+  acct('mid', {last_called: T - 3600}), // 一小时前
+];
+const callOrder = (rows) =>
+  files(selectAccounts(rows, {q: '', group: 'all', sort: 'recent'}, deps));
+
+check(
+  '按最近调用**降序**（最新的在最前）',
+  callOrder(called),
+  ['new', 'mid', 'old', 'never'],
+);
+check(
+  '没有调用记录的排最后，不是排最前',
+  callOrder([acct('never', {last_called: null}), acct('x', {last_called: T - 9999})]),
+  ['x', 'never'],
+);
+// 后端给 null，但历史数据/别的调用方可能给 0 或 undefined —— 都算「没有记录」。
+// 若把 0 当真值，它会因「数值最小」在升序里排最前、在降序里排最后，两种都错，
+// 而症状是「列表说某账号 1970 年调用过」。
+check(
+  'last_called = 0 / undefined 都当没有记录（不显示 1970 年）',
+  callOrder([
+    acct('zero', {last_called: 0}),
+    acct('undef', {}),
+    acct('real', {last_called: T}),
+  ]),
+  ['real', 'zero', 'undef'],
+);
+check(
+  '都是没有记录时保持原顺序（排序稳定）',
+  callOrder([acct('n1', {}), acct('n2', {last_called: null})]),
+  ['n1', 'n2'],
+);
+check(
+  '最近调用排序也不改动入参数组',
+  (() => {
+    const src = [acct('a2', {last_called: T}), acct('b2', {last_called: T - 5})];
+    const snapshot = files(src);
+    selectAccounts(src, {q: '', group: 'all', sort: 'recent'}, deps);
+    return files(src);
+  })(),
+  ['a2', 'b2'],
+);
+check('lastCalledOf：正常值原样返回', lastCalledOf({last_called: T}), T);
+check('lastCalledOf：null/0/负值/NaN 一律 null', [
+  lastCalledOf({last_called: null}),
+  lastCalledOf({last_called: 0}),
+  lastCalledOf({last_called: -1}),
+  lastCalledOf({last_called: Number.NaN}),
+], [null, null, null, null]);
 
 // 稳定性：键值相同的保持后端给的顺序，否则「刷新一下顺序就变了」
 const tie = [

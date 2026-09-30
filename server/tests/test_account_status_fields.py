@@ -376,3 +376,79 @@ class CallsTodayColumnTest(unittest.TestCase):
         seg = seg[:seg.index('\n  }')]
         self.assertNotIn('return null', seg, '0 次被整列隐藏了')
         self.assertIn('callsTodayTitle', seg, '没有说明数字来源与滞后（悬停）')
+
+
+class LastCalledColumnTest(unittest.TestCase):
+    """「最近调用过的在前」排序 + 列表里的最近调用时刻（用户反馈）。
+
+    需求原文：账号「按照被调用的时间排列，最新被调用过的排最前面」。
+
+    为什么不能靠已有的 `calls_today` 排：它有今天零点这个下界，于是「今天没调用」
+    的账号**全部并列 0**，排出来还是原来的顺序 —— 而恰恰是这批号里最需要分出
+    「十分钟前刚用过」和「三天没接过活」。所以另取请求日志的 MAX(ts)（无下界）。
+
+    这里只钉**接线**（页面确实用了新键与新函数、两处布局都渲染、词条存在）；
+    排序行为本身在 `web/lib/account-list.test.mjs` 里跑真实现，不在此重复。
+    """
+
+    def _page(self) -> str:
+        return (_ROOT / 'web' / 'app' / '(main)' / 'accounts' / 'page.tsx').read_text(
+            encoding='utf-8')
+
+    def test_sort_option_is_offered(self) -> None:
+        """下拉里要有这一项，且 `SortKey` 认得它 —— 少了任何一个，选项点了没用。"""
+        page = self._page()
+        self.assertIn('<SelectItem value="recent">', page, '排序下拉里没有「最近调用过的在前」')
+        shared = (_ROOT / 'web' / 'lib' / 'account-list.ts').read_text(encoding='utf-8')
+        self.assertIn("'recent'", shared, 'SortKey 没有 recent，选项会被当成默认顺序')
+        self.assertIn('lastCalledOf', shared, '没有取「最近调用」时刻的公共函数')
+
+    def test_recent_is_the_default_sort(self) -> None:
+        """默认就按「最近调用过的在前」。
+
+        用户要的是**排列本身**如此，不是多一个要自己去点的选项：默认值退回
+        `'default'` 时下拉仍能用，但这个需求等于没做。
+        """
+        page = self._page()
+        self.assertIn("useState<SortKey>('recent')", page,
+                      '账号页默认排序不是 recent —— 打开页面仍是后端原序')
+        # 清筛选也要落回同一个默认值，否则「重置」把用户丢回另一个顺序
+        seg = page[page.index('function clearListFilters'):]
+        seg = seg[:seg.index('\n  }')]
+        self.assertIn("setSort('recent')", seg, '「重置」没有落回默认排序')
+
+    def test_last_called_rendered_in_both_views(self) -> None:
+        """桌面表格与手机卡片都要有（两处分别渲染，只加一处等于漏一半）。"""
+        page = self._page()
+        self.assertGreaterEqual(page.count('{renderLastCalled(a)}'), 2,
+                                '最近调用只在一处渲染（桌面与手机都要有）')
+
+    def test_reads_the_api_field(self) -> None:
+        page = self._page()
+        seg = page[page.index('function renderLastCalled'):]
+        seg = seg[:seg.index('\n  }')]
+        self.assertIn('lastCalledOf', seg, '没有用公共判定（零值会被当成 1970 年）')
+        self.assertIn('accounts.lastCalledNever', seg, '没有记录时没有兜底文案')
+
+    def test_missing_record_says_unknown_not_never(self) -> None:
+        """没有记录时说「无调用记录」，**不说「从未调用」**。
+
+        请求日志只保留 90 天：超过 90 天没接过活的账号在这里必然查不到记录。
+        说「从未」是在编一个我们不知道的结论；用户据此会把一个用过的老号当成新号。
+        """
+        page = self._page()
+        seg = page[page.index('function renderLastCalled'):]
+        seg = seg[:seg.index('\n  }')]
+        self.assertIn('lastCalledNever', seg)
+        self.assertNotIn('format.never', seg,
+                         '用了「从未」——那是在替「查不到」下结论，而日志只留 90 天')
+
+    def test_dict_has_the_new_entries(self) -> None:
+        """五种语言都要有这两条词条，否则切语言时那格空白。"""
+        for loc in ('zh-CN', 'zh-TW', 'en', 'ja', 'ko'):
+            text = (_ROOT / 'web' / 'lib' / 'i18n' / 'locales' / f'{loc}.json').read_text(
+                encoding='utf-8')
+            self.assertIn('sortRecent', text, f'{loc} 缺 sortRecent')
+            self.assertIn('lastCalledTitle', text, f'{loc} 缺 lastCalledTitle')
+            self.assertIn('lastCalledNever', text, f'{loc} 缺 lastCalledNever')
+

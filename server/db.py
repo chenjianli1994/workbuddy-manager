@@ -1198,6 +1198,34 @@ def retime_task_logs(pairs: Iterable[tuple[str, int, str]]) -> int:
     return changed
 
 
+def request_last_seen_by_account() -> dict[str, int]:
+    """每个**账号标签**最近一次承接请求的时刻（epoch 秒）。
+
+    与 `request_counts_by_account_since` 同一张表、同一个口径（键是
+    request_logs.account 的原样值 `昵称(uid8)`，归一化成 uid8 是调用方的事，
+    见 `tasklog.normalize_uid`），差别只在**没有时间下界**：那边问「今天调了
+    几次」，这边问「最近一次是什么时候」。
+
+    两处共用同一张表是刻意的：账号页把这两个数字并排显示，若各取一处数据源，
+    迟早出现「本日调用 5 次」与「最近调用 3 天前」并排的荒谬组合，而那种矛盾
+    在界面上不报错，只会让人不信这一整列。
+
+    含**失败**的请求：这里回答的是「这个号被调度器选中过没有」，不是「它成功
+    过没有」——后者上游已有 `success_count` / `last_success`（`/status`）。
+    一个刚被选中就失败的号也是「刚被调用过」，不该沉到列表底部。
+
+    注意 `request_logs` 只保留 90 天（`_REQUEST_LOG_RETAIN_DAYS`）：超过 90 天
+    没接过活的账号在这里没有记录，调用方据此按「最近未调用」处理即可（排序时
+    沉到最后），不要用 0 冒充一个时间戳。
+    """
+    rows = query(
+        "SELECT account, MAX(ts) AS last_ts FROM request_logs "
+        "WHERE account IS NOT NULL AND account <> '' "
+        "GROUP BY account",
+    )
+    return {str(r['account']): int(r['last_ts']) for r in rows}
+
+
 def request_counts_by_account_since(since: int) -> dict[str, int]:
     """自 `since`（epoch 秒）起每个**账号标签**承接的请求条数。
 

@@ -182,11 +182,28 @@ async def list_accounts(upstream_id: int | None = Query(None),
         key = tasklog.normalize_uid(label)
         if key:
             calls_by_uid[key] = calls_by_uid.get(key, 0) + n
+    # 最近一次被调用的时刻（用户反馈：按「最新调用过的排最前」排序）。与上面
+    # 「本日调用」**同一张表、同一套归一化**，只是不带时间下界 —— 两列并排显示
+    # 时若各取一处数据源，迟早出现「本日调用 5 次」与「最近调用 3 天前」并排的
+    # 荒谬组合，而且不报错。
+    #
+    # 同一 uid8 可能对应多条标签（昵称改过、或账号文件重导过），取 MAX 而不是
+    # 累加：这里问的是「最近一次」，多条标签各有一个自己的最近时刻。
+    last_seen = db.request_last_seen_by_account()
+    last_called_by_uid: dict[str, int] = {}
+    for label, ts in last_seen.items():
+        key = tasklog.normalize_uid(label)
+        if key and ts > last_called_by_uid.get(key, 0):
+            last_called_by_uid[key] = ts
     for a in accounts:
         uid = str(a.get('uid') or '')
         a['note'] = notes.get(uid, '')
         a['checkin_today'] = done_today.get(uid)
         a['calls_today'] = calls_by_uid.get(uid[:8], 0)
+        # 没有记录时给 null 而不是 0：0 是 1970 年，会被前端当成「很久以前」排到
+        # 最前面，而事实是我们**不知道**它什么时候被调用过（可能是 90 天前的
+        # 日志已被清理）。前端据此把这批账号排到最后并显示「—」。
+        a['last_called'] = last_called_by_uid.get(uid[:8])
     synced = sum(1 for a in accounts if a.get('credits') is not None)
     return {
         'total': len(accounts),

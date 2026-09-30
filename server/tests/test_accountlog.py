@@ -447,3 +447,60 @@ class ListAccountsCallsTodayTest(unittest.TestCase):
     def test_unbackfilled_rows_count_for_nobody(self) -> None:
         self._log(None)
         self.assertEqual(self._list()['accounts'][0]['calls_today'], 0)
+
+    # ── 最近一次被调用的时刻（账号页「最近调用过的在前」排序的数据源）──────
+
+    def test_last_called_is_the_latest_request(self) -> None:
+        """取的是**最大**时间戳，不是第一条、也不是今天的条数。"""
+        from server import db
+        now = int(time.time())
+        self._log('甲(aaaa1111)', ts=now - 7200)
+        self._log('甲(aaaa1111)', ts=now - 60)
+        self._log('甲(aaaa1111)', ts=now - 3600)
+        self.assertEqual(self._list()['accounts'][0]['last_called'], now - 60)
+
+    def test_last_called_spans_beyond_today(self) -> None:
+        """跨天也算 —— 这是它和 `calls_today` 的关键差别。
+
+        `calls_today` 有今天零点这个下界，所以「昨天调用过、今天没调用」的账号
+        在那里是 0，看不出「它昨天还在干活」。排序要用后者才排得出「谁最近被用过」。
+        """
+        from server import db
+        yesterday = db.day_start_ts() - 3600
+        self._log('甲(aaaa1111)', ts=yesterday)
+        row = self._list()['accounts'][0]
+        self.assertEqual(row['last_called'], yesterday)
+        self.assertEqual(row['calls_today'], 0, '今天确实没调用，两个字段应当不同')
+
+    def test_last_called_null_when_no_record(self) -> None:
+        """没有记录给 `None`，**不是 0**。
+
+        0 是 1970 年：前端按降序排会把「不知道」排到最后（对），但一旦有人按升序
+        排或直接格式化，就会显示成「1970 年调用过」—— 而事实是请求日志只留 90 天，
+        这个号什么时候被用过我们不知道。
+        """
+        self.assertIsNone(self._list()['accounts'][0]['last_called'])
+
+    def test_last_called_uses_uid8_like_calls_today(self) -> None:
+        """映射口径必须与 `calls_today` 一致（同一个 uid8 归一化）。
+
+        两列并排显示：若一个按 uid8 匹配、另一个按昵称，昵称改过之后就会出现
+        「本日调用 5 次」与「最近调用 无记录」并排的荒谬组合，而且不报错。
+        """
+        from server import db
+        now = int(time.time())
+        self._log('甲改名了(aaaa1111)', ts=now - 30)
+        row = self._list()['accounts'][0]
+        self.assertEqual(row['calls_today'], 1)
+        self.assertEqual(row['last_called'], now - 30)
+
+    def test_last_called_ignores_other_accounts(self) -> None:
+        self._log('乙(bbbb2222)')
+        self.assertIsNone(self._list()['accounts'][0]['last_called'])
+
+    def test_last_called_ignores_unbackfilled_rows(self) -> None:
+        """没回填账号的请求摊给谁都算错 —— 两个字段都不计入。"""
+        self._log(None)
+        row = self._list()['accounts'][0]
+        self.assertIsNone(row['last_called'])
+        self.assertEqual(row['calls_today'], 0)

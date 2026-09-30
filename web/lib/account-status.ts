@@ -96,7 +96,6 @@ export function mergePoolStatus(
       degrade_until: typeof p.degrade_until === 'string' ? p.degrade_until : null,
       consecutive_fails:
         typeof p.consecutive_fails === 'number' ? p.consecutive_fails : null,
-      last_used: typeof p.last_used === 'number' ? p.last_used : null,
     } satisfies Account;
   });
 }

@@ -23,7 +23,10 @@ export type SortKey =
   /** 剩余有效期少的在前 —— 找「快过期、该去刷新令牌」的账号 */
   | 'remain'
   /** 积分少的在前 —— 找「快没积分」的账号。**没有积分数据的排最后** */
-  | 'credits';
+  | 'credits'
+  /** 最近被调用过的在前 —— 看「哪些号在扛流量、哪些号一整天没接过活」。
+   *  **没有调用记录的排最后** */
+  | 'recent';
 
 /** 状态筛选值；`'all'` = 不按状态筛 */
 export type GroupFilter = AvailabilityGroup | 'all';
@@ -67,6 +70,21 @@ export interface SelectDeps {
 }
 
 /**
+ * 账号的「最近被调用」时刻（epoch 秒），没有记录返回 `null`。
+ *
+ * 为什么不在这里直接读 `a.last_called` 了事：后端给的是 `null`，但历史数据 /
+ * 别的调用方可能给 `0` 或 `undefined`，而这两者**都是「没有记录」**。统一收在
+ * 一个函数里，排序与展示才不会各判一套（一处判 `null`、一处判真值，症状是
+ * 「列表说最近调用是 1970 年」）。
+ *
+ * 零与负值一律当没有记录：epoch 0 不是这个账号的真实调用时刻。
+ */
+export function lastCalledOf(a: Account): number | null {
+  const ts = a.last_called;
+  return typeof ts === 'number' && Number.isFinite(ts) && ts > 0 ? ts : null;
+}
+
+/**
  * 筛选 + 排序。**不**分页（分页交给 `paginate`，两者的测试才好分开写）。
  *
  * 排序的稳定性依赖 `Array.prototype.sort` 的稳定实现（ES2019 起规范要求）：
@@ -86,6 +104,20 @@ export function selectAccounts(
 
   if (query.sort === 'remain') {
     return [...rows].sort((a, b) => a.remain_seconds - b.remain_seconds);
+  }
+
+  // 最近被调用过的在前（**降序**：大的时间戳在前）。
+  // 没有记录的排最后 —— 那不是「很久以前调用过」，而是我们不知道（日志只留 90 天）。
+  // 用 0 冒充会让它们排到最前面，看着像刚刚才被调用过，与事实相反。
+  if (query.sort === 'recent') {
+    return [...rows].sort((a, b) => {
+      const ta = lastCalledOf(a);
+      const tb = lastCalledOf(b);
+      if (ta === null && tb === null) return 0;
+      if (ta === null) return 1;
+      if (tb === null) return -1;
+      return tb - ta;
+    });
   }
 
   // 积分少的在前。**没有积分数据的排最后**——那不是 0 分，不能当成「余额耗尽」

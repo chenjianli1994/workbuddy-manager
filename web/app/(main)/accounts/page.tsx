@@ -49,6 +49,7 @@ import {
 } from '@/lib/account-status';
 import {
   groupCounts,
+  lastCalledOf,
   matchesQuery,
   paginate,
   selectAccounts,
@@ -133,7 +134,9 @@ export default function AccountsPage() {
    */
   const [q, setQ] = useState('');
   const [statusGroup, setStatusGroup] = useState<GroupFilter>('all');
-  const [sort, setSort] = useState<SortKey>('default');
+  // 默认按「最近被调用过的在前」：这一列回答的是「谁在扛流量、谁已经歇了」，
+  // 也是打开页面时最想先看到的。想回到后端原序，下拉里切「默认顺序」即可。
+  const [sort, setSort] = useState<SortKey>('recent');
   const [page, setPage] = useState(1);
   /**
    * 账号分组（多账号池）：一个分组 = 一套上游实例（账号池）。
@@ -430,7 +433,7 @@ export default function AccountsPage() {
   function clearListFilters() {
     setQ('');
     setStatusGroup('all');
-    setSort('default');
+    setSort('recent');
     setPage(1);
   }
 
@@ -872,6 +875,28 @@ export default function AccountsPage() {
         title={t('accounts.callsTodayTitle')}
       >
         {t('accounts.callsTodayValue', {n: fmtNumber(n)})}
+      </span>
+    );
+  }
+
+  /** 最近一次被调用的时刻（相对时间）。
+   *
+   *  回答的是次数答不了的问题：本日调用都是 0 的两个号，一个是十分钟前刚被用过、
+   *  一个是三天没接过活，光看次数分不出来。数据与上面的条数**同源**（请求日志的
+   *  「账号」列），所以不会出现「本日调用 5 次」与「最近调用 3 天前」并排的荒谬
+   *  组合 —— 那种矛盾不报错，只会让人不信这一整列。
+   *
+   *  没有记录时说「无调用记录」，不说「从未」：请求日志只留 90 天，超过 90 天没
+   *  接过活的账号在这里查不到，我们**不知道**它上次是什么时候被用的。
+   */
+  function renderLastCalled(a: Account) {
+    const last = lastCalledOf(a);
+    return (
+      <span
+        className="text-[10px] tabular-nums text-muted-foreground/70"
+        title={t('accounts.lastCalledTitle')}
+      >
+        {last === null ? t('accounts.lastCalledNever') : fmtAgo(last)}
       </span>
     );
   }
@@ -1356,9 +1381,10 @@ export default function AccountsPage() {
               <Select value={sort} onValueChange={(v) => { setSort(v as SortKey); setPage(1); }}>
                 <SelectTrigger className="h-9 w-[150px] bg-background"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="default">{t('accounts.sortDefault')}</SelectItem>
+                  <SelectItem value="recent">{t('accounts.sortRecent')}</SelectItem>
                   <SelectItem value="remain">{t('accounts.sortRemain')}</SelectItem>
                   <SelectItem value="credits">{t('accounts.sortCredits')}</SelectItem>
+                  <SelectItem value="default">{t('accounts.sortDefault')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -1391,9 +1417,11 @@ export default function AccountsPage() {
                     ) : null}
                     {/* 手机上没有列头，所以这里带上名称（桌面端靠表头就够）；
                         不放在积分那一行：那一行右边还有 Token 有效期，窄屏会被挤到换行 */}
-                    <div className="truncate text-[10px] text-muted-foreground" title={t('accounts.callsTodayTitle')}>
+                    <div className="truncate text-[10px] text-muted-foreground">
                       {t('accounts.colCallsToday')}
                       {renderCalls(a)}
+                      <span className="mx-1 opacity-50">·</span>
+                      {renderLastCalled(a)}
                     </div>
                   </div>
                 </div>
@@ -1477,7 +1505,12 @@ export default function AccountsPage() {
                   </div>
                 </TableCell>
                 <TableCell>{renderCredits(a)}</TableCell>
-                <TableCell>{renderCalls(a)}</TableCell>
+                <TableCell>
+                  <div className="space-y-0.5">
+                    {renderCalls(a)}
+                    {renderLastCalled(a)}
+                  </div>
+                </TableCell>
                 <TableCell>{renderExpiry(a)}</TableCell>
                 {isAdmin && <TableCell className="pr-4">{renderActions(a)}</TableCell>}
               </TableRow>
