@@ -28,10 +28,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 # 上游日志的原样样本（含中英文昵称的列宽对齐）
 LINE_CN = ('2026-09-23T06:58:13.123895379Z | #971 | 14:58:13 | deepseek-v4.1-flash'
-           '        | stream | 200 | 6509授(3a3a19b1)       | TTFB=1083ms   | tok=20'
+           '        | stream | 200 | uid=3a3a19b1       | TTFB=1083ms   | tok=20'
            '     | 15.3tok/s   | total=1.3s |')
 LINE_EN = ('2026-09-23T06:58:21.402929620Z | #972 | 14:58:21 | deepseek-v4.1-flash'
-           '        | stream | 200 | Moonquakes(299e342b)   | TTFB=1031ms   | tok=17'
+           '        | stream | 200 | uid=299e342b   | TTFB=1031ms   | tok=17'
            '     | 13.5tok/s   | total=1.3s |')
 
 # 上面两行的时间戳（UTC）——用于断言时区解析正确
@@ -46,7 +46,7 @@ class ParseTest(unittest.TestCase):
         from server.services import accountlog
         got = accountlog.parse_request_lines([LINE_CN])
         self.assertEqual(len(got), 1, '正常的对话行必须被解析出来')
-        self.assertEqual(got[0]['account'], '6509授(3a3a19b1)')
+        self.assertEqual(got[0]['account'], '3a3a19b1')
         self.assertEqual(got[0]['model'], 'deepseek-v4.1-flash')
 
     def test_timestamp_is_utc(self) -> None:
@@ -59,59 +59,61 @@ class ParseTest(unittest.TestCase):
         got = accountlog.parse_request_lines([LINE_CN, LINE_EN])
         self.assertEqual([g['ts'] for g in got], [TS_CN, TS_EN])
 
-    def test_parses_native_line_without_docker_stamp(self) -> None:
-        """原生部署的日志行（**没有** docker 前缀）也要解析出来。
-
-        早期只认带前缀的行，于是原生部署下一条都填不上 —— 界面表现就是
-        「账号列一直显示 —」，而且不报错。原生行里的 `HH:MM:SS` 是**本机
-        本地时间**（上游与面板同一台机器），按「今天该钟点」补出时间戳。
-        """
+    def test_skips_native_without_mtime(self) -> None:
+        """原生行没有日期；没有 mtime 作为锚点时只能跳过，不能猜。"""
         from server.services import accountlog
-        bare = LINE_CN.split(' ', 1)[1]     # 去掉 docker 前缀，剩上游自己的表行
-        got = accountlog.parse_request_lines([bare])
-        self.assertEqual(len(got), 1, '原生行必须能解析')
-        self.assertEqual(got[0]['account'], '6509授(3a3a19b1)')
-        self.assertEqual(got[0]['model'], 'deepseek-v4.1-flash')
+        bare = LINE_CN.split(' ', 1)[1]
+        self.assertEqual(accountlog.parse_request_lines([bare]), [])
 
-    def test_native_timestamp_is_local_clock(self) -> None:
-        """原生行的时间戳取**本地**钟点，不是 UTC 前缀那套。
+    def test_native_timestamp_uses_local_date_not_utc(self) -> None:
+        """原生行的时间必须落在**本机本地日期**上，不能套 docker 前缀那套 UTC。
 
         两种口径混用会整体偏 8 小时（东八区），账号就会被填到 8 小时前那条
         请求上 —— 界面上一切正常，只是名字是错的。
         """
+        import datetime
         from server.services import accountlog
         bare = LINE_CN.split(' ', 1)[1]
-        got = accountlog.parse_request_lines([bare])
-        expect = accountlog._clock_ts('14:58:13')
-        self.assertEqual(got[0]['ts'], expect)
-        # 与 docker 前缀（UTC）解析出的值不同，差的正是时区偏移
-        self.assertNotEqual(got[0]['ts'], TS_CN)
+        mtime = datetime.datetime(2026, 9, 23, 14, 58, 13).timestamp()
+        got = accountlog.parse_request_lines_with_mtime([bare], mtime)
+        self.assertEqual(len(got), 1, '原生行配上 mtime 必须能解析')
+        # 这一行的账号字段是 `uid=3a3a19b1` 写法，归一后只留 uid8
+        # （`昵称(uid8)` 那种写法会原样保留，见 test_native_timestamp_from_mtime_anchor）
+        self.assertEqual(got[0]['account'], '3a3a19b1')
+        self.assertEqual(got[0]['model'], 'deepseek-v4.1-flash')
+        self.assertEqual(got[0]['ts'], int(mtime))
+        # 行内时钟必须按**本机时区**解释：还原回本地墙上时间还得是 14:58:13。
+        # 若把它当 UTC 解，东八区下会变成 22:58:13 —— 断言这样写才与本机时区无关
+        # （本机恰好是 UTC 时，两种口径本来就相等，拿 TS_CN 比「不相等」会假失败）。
+        local_clock = datetime.datetime.fromtimestamp(got[0]['ts']).strftime('%H:%M:%S')
+        self.assertEqual(local_clock, '14:58:13', '行内时钟必须按本机时区解释，不能当 UTC')
 
-    def test_native_line_from_yesterday_rolls_back_a_day(self) -> None:
-        """跨零点读到**昨天**的尾巴时，日期要往前挪一天。
-
-        否则「今天 23:50」会被算成 24 小时之后，永远匹配不上；更糟的是它
-        不会报错，只是那些行永远没有账号。
-        """
+    def test_native_timestamp_from_mtime_anchor(self) -> None:
+        """原生模式用文件 mtime 锚定最后一行，按行内时钟回推。"""
+        import datetime
         from server.services import accountlog
-        now = datetime.datetime(2026, 9, 28, 0, 5, 0).timestamp()
-        ts = accountlog._clock_ts('23:50:00', now)
-        self.assertEqual(
-            datetime.datetime.fromtimestamp(ts).strftime('%Y-%m-%d %H:%M'),
-            '2026-09-27 23:50',
-        )
-        # 同一时刻的「今天」钟点仍按今天算
-        ts2 = accountlog._clock_ts('00:04:00', now)
-        self.assertEqual(
-            datetime.datetime.fromtimestamp(ts2).strftime('%Y-%m-%d %H:%M'),
-            '2026-09-28 00:04',
-        )
+        lines = [
+            '| #973 | 14:58:20 | deepseek-v4.1-flash | stream | 200 | A(aaaaaaaa) | TTFB=1ms | tok=1 | 1tok/s | total=1.0s |',
+            '| #974 | 14:58:22 | deepseek-v4.1-flash | stream | 200 | B(bbbbbbbb) | TTFB=1ms | tok=1 | 1tok/s | total=1.0s |',
+        ]
+        mtime = datetime.datetime(2026, 9, 23, 14, 58, 22).timestamp()
+        got = accountlog.parse_request_lines_with_mtime(lines, mtime)
+        self.assertEqual([g['account'] for g in got], ['A(aaaaaaaa)', 'B(bbbbbbbb)'])
+        self.assertEqual([g['ts'] - int(mtime) for g in got], [-2, 0])
 
-    def test_clock_rejects_garbage(self) -> None:
-        """解析不了就返回 None（调用方跳过这行，不猜）。"""
+    def test_native_midnight_rollover(self) -> None:
+        """跨午夜时向左回推要减一天。"""
+        import datetime
         from server.services import accountlog
-        self.assertIsNone(accountlog._clock_ts('99:99:99'))
-        self.assertIsNone(accountlog._clock_ts(''))
+        lines = [
+            '| #1 | 23:59:59 | m | stream | 200 | A(1) | TTFB=1ms | tok=1 | 1tok/s | total=1s |',
+            '| #2 | 00:00:01 | m | stream | 200 | B(2) | TTFB=1ms | tok=1 | 1tok/s | total=1s |',
+        ]
+        mtime = datetime.datetime(2026, 9, 24, 0, 0, 1).timestamp()
+        got = accountlog.parse_request_lines_with_mtime(lines, mtime)
+        self.assertEqual(got[0]['ts'], int(mtime) - 2)
+        self.assertEqual(got[1]['ts'], int(mtime))
+
 
     def test_skips_non_chat_lines(self) -> None:
         """上游日志里混着调度器/池状态等行，不能被当成请求。"""
@@ -127,7 +129,7 @@ class ParseTest(unittest.TestCase):
     def test_skips_placeholder_account(self) -> None:
         """账号列是 `-` 时（上游没选出账号的异常情形）不解析，避免填个破折号进去。"""
         from server.services import accountlog
-        line = LINE_CN.replace('6509授(3a3a19b1)', '          -          ')
+        line = LINE_CN.replace('uid=3a3a19b1', '          -          ')
         self.assertEqual(accountlog.parse_request_lines([line]), [])
 
 

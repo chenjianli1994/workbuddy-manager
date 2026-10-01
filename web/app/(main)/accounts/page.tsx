@@ -118,6 +118,8 @@ export default function AccountsPage() {
   const [addOpen, setAddOpen] = useState(false);
   // JSON 文件导入账号（见 components/common/accounts/ImportAccountsDialog）
   const [importOpen, setImportOpen] = useState(false);
+  // 上游配置里可用的命名代理线路；null = 还没取到（此时不显示「出口线路」列）
+  const [proxyRoutes, setProxyRoutes] = useState<string[] | null>(null);
   // 备注编辑（issue #67）：记的是**哪个账号**而不是布尔——弹窗要以该账号当前的
   // 备注为初值，否则会拿上一个账号的内容去保存。
   const [noteTarget, setNoteTarget] = useState<Account | null>(null);
@@ -902,6 +904,50 @@ export default function AccountsPage() {
   }
 
   /** Token 有效期进度条 */
+  useEffect(() => {
+    let active = true;
+    accountApi.proxies().then((data) => {
+      if (active) setProxyRoutes(data.routes);
+    }).catch((error) => { if (active) notify.err(errText(error)); });
+    return () => { active = false; };
+  }, []);
+
+  /**
+   * 要不要显示「线路」这一列。
+   *
+   * 线路表读自**上游配置**的 `proxies`：没配过时那个下拉里只有「直连」一项 —— 对绝大
+   * 多数部署那只是一列噪声，还会让人以为能选却选不动（维护者复核补）。所以两种情况
+   * 才显示：有线路可选，或者确实有账号绑着线路（配置被移除后仍要看得见、改得回来）。
+   */
+  const hasProxyUi = (proxyRoutes ?? []).length > 0
+    || (accounts ?? []).some((a) => a.proxy);   // accounts 可能还没取到
+
+  function renderProxy(a: Account) {
+    if (!isAdmin) return <span className="text-xs">{a.proxy || t('accounts.proxyDirect')}</span>;
+    return (
+      <Select value={a.proxy ? `route:${a.proxy}` : 'default'} disabled={proxyRoutes === null || busyFile === a.file}
+              onValueChange={async (value) => {
+                setBusyFile(a.file);
+                try {
+                  await accountApi.setProxy(a.file, value === 'default' ? '' : value.slice(6), groupId);
+                  notify.ok(t('accounts.proxySaved'));
+                  await reloadAll();
+                } catch (error) { notify.err(errText(error)); }
+                finally { setBusyFile(null); }
+              }}>
+        <SelectTrigger className="h-8 min-w-[100px] max-w-[155px] text-xs" aria-label={t('accounts.proxyLine')}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="default">{t('accounts.proxyDirect')}</SelectItem>
+          {a.proxy && !(proxyRoutes ?? []).includes(a.proxy) &&
+            <SelectItem value={`route:${a.proxy}`}>{a.proxy} ({t('accounts.proxyMissing')})</SelectItem>}
+          {(proxyRoutes ?? []).map((route) => <SelectItem key={route} value={`route:${route}`}>{route}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    );
+  }
+
   function renderExpiry(a: Account) {
     const pct = expiryBarPercent(a.remain_seconds, a.ttl_seconds);
     const vis = expiryVisual(a.remain_seconds);
@@ -946,7 +992,12 @@ export default function AccountsPage() {
     const busy = busyFile === a.file;
     const renamed = a.disabled_by_panel === true;   // 改名停用（回退路径）
     const viaBit = a.manual_disabled === true;      // 上游状态位停用
-    const on = !(renamed || viaBit);
+    // 上游**系统自动禁用**（12153 连败 / 11140 被封，issue #115）：也不在选号
+    // 池里（上游 `healthy()` 直接 false），但 `manual_disabled` 是 false —— 第三种
+    // 「不接活」的成因。不把它算进来的话，被禁用的号会显示成「开」，点一下只是
+    // 再叠一层 manual_disabled（越弄越糟），而真正需要的「启用」根本没有入口。
+    const autoDisabled = a.disabled === true;
+    const on = !(renamed || viaBit || autoDisabled);
     return (
       <Switch
         checked={on}
@@ -960,12 +1011,16 @@ export default function AccountsPage() {
             ? t('accounts.schedulingOnTitle')
             : renamed
               ? t('accounts.schedulingOffRenamedTitle')
-              : t('accounts.schedulingOffTitle')
+              : autoDisabled
+                ? t('accounts.schedulingOffDisabledTitle')
+                : t('accounts.schedulingOffTitle')
         }
         onCheckedChange={(next) =>
           run(
             a.file,
-            () => accountApi.setDisabled(a.file, !next),
+            // 打开自己会走「启用」：后端在启用路径上除了清 manual_disabled，还会
+            // 调上游 revive 解除系统禁用位——这正是自动禁用的号此前缺的入口。
+            () => accountApi.setDisabled(a.file, !next, groupId),
             // 文案如实反映用的是哪种机制：状态位停用后任务照常，改名停用则全停。
             next ? t('accounts.enabled')
                  : (viaBit ? t('accounts.manualDisabled') : t('accounts.disabled')),
@@ -994,6 +1049,11 @@ export default function AccountsPage() {
     // 测试 / 刷新 Token 这些操作仍然可用、也必须仍然可见——否则用户会以为
     // 「停用把签到也停了」，正好把这条路与改名那条的区别抹掉了。
     const viaBit = a.manual_disabled === true;
+    // `off` = **完全退出账号池**：隐藏签到 / 测试 / 刷新这些操作（对这个号已无意义）。
+    // 注意上游**系统自动禁用**（12153 连败 / 11140 被封）**不算**——它的账号文件仍被
+    // 上游加载、凭证仍然有效，测试/刷新恰恰是排查它为什么坏的手段（用户就是靠
+    // 「连通性测试通过」确认凭证没问题的）。它归「参与调度」列那个开关管：
+    // 打开开关会走启用路径，后端顺带调上游 revive 解除系统禁用位（issue #115）。
     const off = paused || viaBit;
     const hasClearableState = a.cooling === true || rateLimitedModels(a).length > 0;
     return (
@@ -1439,6 +1499,9 @@ export default function AccountsPage() {
                 {renderExpiry(a)}
               </div>
 
+              {hasProxyUi && (
+                <div className="flex items-center gap-2 text-xs"><span className="text-muted-foreground">{t('accounts.proxyLine')}</span>{renderProxy(a)}</div>
+              )}
               {isAdmin && (
                 <div className="flex items-center justify-between gap-2">
                   {/* 不用 <label> 包开关：Radix 的开关本身就是 button（可被 label
@@ -1465,6 +1528,7 @@ export default function AccountsPage() {
               <TableHead className="text-[11px] text-muted-foreground">{t('metric.credits')}</TableHead>
               <TableHead className="text-[11px] text-muted-foreground">{t('accounts.colCallsToday')}</TableHead>
               <TableHead className="text-[11px] text-muted-foreground">{t('accounts.colExpiry')}</TableHead>
+              {hasProxyUi && <TableHead className="text-[11px] text-muted-foreground">{t('accounts.proxyLine')}</TableHead>}
               {isAdmin && <TableHead className="pr-4 text-right text-[11px] text-muted-foreground">{t('accounts.colActions')}</TableHead>}
             </TableRow>
           </TableHeader>
@@ -1512,6 +1576,7 @@ export default function AccountsPage() {
                   </div>
                 </TableCell>
                 <TableCell>{renderExpiry(a)}</TableCell>
+                {hasProxyUi && <TableCell>{renderProxy(a)}</TableCell>}
                 {isAdmin && <TableCell className="pr-4">{renderActions(a)}</TableCell>}
               </TableRow>
             ))}
