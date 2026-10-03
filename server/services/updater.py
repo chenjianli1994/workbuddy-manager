@@ -20,6 +20,7 @@ import urllib.request
 from pathlib import Path
 
 from .. import config
+from .errtext import err_text
 
 STATUS_FILE = config.DATA_DIR / 'update-status.json'
 # docker 可用性缓存（(时间, 布尔)）。每次探测要跑 docker info（~50ms），
@@ -442,7 +443,7 @@ def start_update(target: str) -> tuple[bool, str]:
    if os.name == 'nt' else {'start_new_session': True}),
         )
     except Exception as exc:  # noqa: BLE001
-        return False, f'启动更新失败：{exc}'
+        return False, f'启动更新失败：{err_text(exc)}'
     finally:
         try:
             if logfh not in (subprocess.DEVNULL,):  # type: ignore[comparison-overlap]
@@ -474,7 +475,7 @@ def clear_status() -> tuple[bool, str]:
         try:
             f.unlink(missing_ok=True)
         except OSError as exc:
-            return False, f'清除失败：{exc}'
+            return False, f'清除失败：{err_text(exc)}'
     return True, '已清除上次更新的结果与日志'
 
 
@@ -497,6 +498,9 @@ VERSION_CACHE_TTL = 6 * 3600          # 6 小时
 # 6 小时缓存失败会让界面「灰」上半天 —— 用户已经把网修好、甚至配好了 token，
 # 却还要等缓存过期。成功结果仍按 6 小时缓存（GitHub 额度只有 60 次/小时/IP）。
 VERSION_RETRY_TTL = 10 * 60
+# 「新版本已发布但还没有签名」时的短 TTL：这时结论随时会变（维护者签完就好），
+# 用 5 分钟换来界面及时恢复。
+_SIG_PENDING_TTL = 5 * 60
 UPSTREAM_API_REPO = os.environ.get('WB_UPSTREAM_API_REPO') or 'Sliverkiss/workbuddy2api'
 # 管理端仓库（owner/name），用于查询最新 Release
 MANAGER_REPO = os.environ.get('WB_MANAGER_REPO') or 'ithtelab/workbuddy-manager'
@@ -740,7 +744,7 @@ def _fetch_remote_versions() -> dict:
     """向 GitHub 查询管理端与上游的最新版本（不做缓存判断）。"""
     result: dict = {
         'checked_at': int(time.time()),
-        'manager': {'latest': '', 'url': '', 'error': '', 'error_kind': ''},
+        'manager': {'latest': '', 'url': '', 'sig_ready': None, 'error': '', 'error_kind': ''},
         'upstream': {'latest': '', 'date': '', 'subject': '', 'error': '', 'error_kind': ''},
     }
 
@@ -750,6 +754,12 @@ def _fetch_remote_versions() -> dict:
         if isinstance(rel, dict):
             result['manager']['latest'] = str(rel.get('tag_name') or '')
             result['manager']['url'] = str(rel.get('html_url') or '')
+            # 是否已附带签名（发布后维护者签名前会有一段窗口期，见 issue #127/#129）：
+            # 现在就在版本检查里说清，别让用户点下去才被拒绝。
+            assets = rel.get('assets') or []
+            result['manager']['sig_ready'] = any(
+                str((a or {}).get('name') or '').endswith('.tar.gz.sig')
+                for a in assets if isinstance(a, dict))
     except urllib.error.HTTPError as exc:
         result['manager']['error'] = _gh_error_text(exc)
         result['manager']['error_kind'] = _gh_error_kind(exc)
@@ -794,6 +804,10 @@ def check_updates(force: bool = False) -> dict:
     age = time.time() - float(cache.get('checked_at') or 0)
     failed = any((cache.get(side) or {}).get('error') for side in ('manager', 'upstream'))
     ttl = VERSION_RETRY_TTL if failed else VERSION_CACHE_TTL
+    # 已知「该版本还没有签名」时用短 TTL：签名一上传（通常几分钟）界面就该恢复
+    # 正常，而不是继续拿旧结论劝退用户。（与上面的失败短缓存取**更短**的那个。）
+    if cache.get('manager', {}).get('sig_ready') is False:
+        ttl = min(ttl, _SIG_PENDING_TTL)
     if force or not cache or age > ttl:
         fresh = _fetch_remote_versions()
         # 保留上次成功结果：临时网络故障不该把已知信息也抹掉（版本号还在，只是「旧」）
@@ -827,6 +841,7 @@ def check_updates(force: bool = False) -> dict:
             'latest': m_latest,
             'has_update': manager_has,
             'url': str(cache.get('manager', {}).get('url') or ''),
+            'sig_ready': cache.get('manager', {}).get('sig_ready'),
             'error': str(cache.get('manager', {}).get('error') or ''),
             # 「查不动」与「查到了、但仓库不存在」不是一回事：前者是暂时性故障，
             # 界面必须说「无法确认」；后者是配置问题，等多久都不会变。
