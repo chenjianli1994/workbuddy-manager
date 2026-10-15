@@ -13,6 +13,7 @@ import {
   CalendarCheck,
   Check,
   Coins,
+  RefreshCw,
   ChevronLeft,
   ChevronRight,
   Search,
@@ -64,11 +65,13 @@ import {LoadError} from '@/components/common/states/LoadError';
 import {SkeletonBar} from '@/components/common/states/SkeletonBar';
 import {AddAccountDialog} from '@/components/common/accounts/AddAccountDialog';
 import {ImportAccountsDialog} from '@/components/common/accounts/ImportAccountsDialog';
+import {UploadAccountsButton} from '@/components/common/accounts/UploadAccountsButton';
 import {CreditCountdown} from '@/components/common/accounts/CreditCountdown';
 import {AccountNoteDialog} from '@/components/common/accounts/AccountNoteDialog';
 import {MoveAccountDialog} from '@/components/common/accounts/MoveAccountDialog';
 import {UpstreamFormDialog} from '@/components/common/upstreams/UpstreamFormDialog';
 import {AccountTaskDialog} from '@/components/common/accounts/AccountTaskDialog';
+import {RefreshPlanCard} from '@/components/common/accounts/RefreshPlanCard';
 import {useAuth} from '@/lib/auth-context';
 import {realmLabel, useRealm} from '@/lib/realm-context';
 import {useT} from '@/lib/i18n/provider';
@@ -76,7 +79,6 @@ import {Button} from '@/components/ui/button';
 import {Badge} from '@/components/ui/badge';
 import {Switch} from '@/components/ui/switch';
 import {Input} from '@/components/ui/input';
-import {Label} from '@/components/ui/label';
 import {
   Select,
   SelectContent,
@@ -293,6 +295,31 @@ export default function AccountsPage() {
       setCreditsBusy(false);
     }
   }, [applyCredits, groupId]);
+
+  /** 一键刷新所有账号的 accessToken（真的续期，末尾只重载一次上游） */
+  const [refreshTokensBusy, setRefreshTokensBusy] = useState(false);
+  const refreshAllTokens = useCallback(async () => {
+    setRefreshTokensBusy(true);
+    try {
+      const r = await accountApi.refreshAllTokens(groupId);
+      if (r.succeeded === r.total) {
+        notify.ok(
+          t('accounts.refreshTokensDone'),
+          t('accounts.refreshTokensDoneDetail', {ok: r.succeeded, total: r.total}),
+        );
+      } else {
+        notify.warn(
+          t('accounts.refreshTokensPartial', {failed: r.total - r.succeeded}),
+          t('accounts.refreshTokensPartialDetail', {ok: r.succeeded, total: r.total}),
+        );
+      }
+      await reloadAll();
+    } catch (e) {
+      notify.err(errText(e));
+    } finally {
+      setRefreshTokensBusy(false);
+    }
+  }, [reloadAll, groupId]);
 
   /** 批量签到：逐账号记录结果 */
   const checkinAll = useCallback(async () => {
@@ -949,6 +976,9 @@ export default function AccountsPage() {
   }
 
   function renderExpiry(a: Account) {
+    if (a.expires_at <= 0) {
+      return <div className="w-[150px] text-[11px] text-muted-foreground">{t('metric.unknown')}</div>;
+    }
     const pct = expiryBarPercent(a.remain_seconds, a.ttl_seconds);
     const vis = expiryVisual(a.remain_seconds);
     // 「有效期」是剩余时间，刷新会把它重新拉满，所以单看天数分不清
@@ -1246,6 +1276,23 @@ export default function AccountsPage() {
               <span className="sm:hidden">{t('accounts.creditsShort')}</span>
             </Button>
             )}
+            {/* 「一键刷新令牌」= 对所有账号真实续期 accessToken（逐个用 refreshToken
+                换新令牌），末尾只重载一次上游。与逐行那个 KeyRound 按钮同一套实现，
+                只是批量跑——账号多了不用挨个点。只有管理员能调（改的是凭证）。 */}
+            {isAdmin && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="rounded-full"
+                onClick={refreshAllTokens}
+                disabled={refreshTokensBusy || !visible.length}
+                title={t('accounts.refreshTokensTitle')}
+              >
+                <RefreshCw className={refreshTokensBusy ? 'animate-spin' : ''} />
+                <span className="hidden sm:inline">{t('accounts.refreshTokens')}</span>
+                <span className="sm:hidden">{t('accounts.refreshTokensShort')}</span>
+              </Button>
+            )}
             {/* 「全部签到」仅国内版显示：国际版**没有签到体系**（上游调度器对
                 global 账号直接过滤，不发请求）。显示一个按下去只会得到「已跳过」
                 的按钮是误导，直接不给。 */}
@@ -1288,6 +1335,9 @@ export default function AccountsPage() {
               </Button>
             )}
             {isAdmin && (
+              <UploadAccountsButton upstreamId={groupId} groups={groups} onSuccess={reloadAll} />
+            )}
+            {isAdmin && (
               <Button size="sm" className="rounded-full" onClick={() => setAddOpen(true)}>
                 <Plus />
                 {t('accounts.addAccount')}
@@ -1302,6 +1352,11 @@ export default function AccountsPage() {
           本页没有早返回的整页守卫（取不到账号时只在下面给错误态），
           所以放在这里一处即可。 */}
       <PageSectionTabs />
+
+      {/* 计划任务（令牌刷新计划）：每 N 天自动全量刷新一次所有账号的
+          accessToken。仅管理员可见——它改的是调度与凭证，只读账号看了也动不了。
+          立即执行后刷新列表，让新的到期时间马上显示出来。 */}
+      {isAdmin && <RefreshPlanCard onRan={reloadAll} />}
 
       {/* 账号分组（多账号池）：默认分组 = 升级前那套（环境变量 / 上游
           config.json）；「添加分组」只填名称即可（地址默认沿用默认分组的、

@@ -76,13 +76,13 @@ def _sanitize_tool_name(name: str) -> str:
 
 
 class _ToolBridge:
-    """Flatten namespace children for Chat, then restore Responses names/types."""
+    """展开 namespace 子工具供 Chat 使用，并在回程还原 Responses 元数据。"""
 
     def __init__(self, tools: object):
         self.chat_tools: list[dict] = []
         self.custom_names: set[str] = set()
         self._forward: dict[str, str] = {}
-        self._reverse: dict[str, tuple[str, str]] = {}
+        self._reverse: dict[str, tuple[str, str, str | None]] = {}
         self._taken: set[str] = set()
         if isinstance(tools, list):
             self._walk(tools, ())
@@ -118,7 +118,8 @@ class _ToolBridge:
                 self._forward['.'.join(path + (name,))] = chat_name
                 self._forward['__'.join(path + (name,))] = chat_name
             restored_kind = 'custom' if kind == 'custom' else 'function'
-            self._reverse[chat_name] = (name, restored_kind)
+            namespace = '.'.join(path) if path else None
+            self._reverse[chat_name] = (name, restored_kind, namespace)
             spec = {
                 'type': 'function',
                 'function': {
@@ -157,13 +158,20 @@ class _ToolBridge:
                     )
             self.chat_tools.append(spec)
 
-    def outbound_name(self, name: object) -> str:
+    def outbound_name(self, name: object, namespace: object = None) -> str:
         value = name if isinstance(name, str) else ''
+        if isinstance(namespace, str) and namespace:
+            qualified = f'{namespace}.{value}'
+            if qualified in self._forward:
+                return self._forward[qualified]
         return self._forward.get(value, value)
 
-    def restore(self, name: object) -> tuple[str, str]:
+    def restore(self, name: object) -> tuple[str, str, str | None]:
         value = name if isinstance(name, str) else ''
-        return self._reverse.get(value, (value, 'custom' if value in self.custom_names else 'function'))
+        return self._reverse.get(
+            value,
+            (value, 'custom' if value in self.custom_names else 'function', None),
+        )
 
 
 def _custom_tool_names(body: dict) -> set[str]:
@@ -271,6 +279,18 @@ def _text_of_parts(content: object) -> tuple[str, list[dict]]:
         if kind in ('input_text', 'output_text', 'text', 'summary_text'):
             text = part.get('text')
             if isinstance(text, str) and text:
+                texts.append(text)
+                blocks.append({'type': 'text', 'text': text})
+        elif kind == 'encrypted_content':
+            text = part.get('encrypted_content')
+            if isinstance(text, str) and text:
+                if text.startswith('gAAAAA'):
+                    # 本层无法解密 Fernet 风格载荷；不把密文放进提示词或日志。
+                    logger.warning(
+                        '忽略无法解密的 encrypted_content 输入块'
+                    )
+                    continue
+                # 部分客户端把明文任务放进这个字段，按普通文本保留，不能静默丢弃。
                 texts.append(text)
                 blocks.append({'type': 'text', 'text': text})
         elif kind in ('input_image', 'image_url'):
@@ -453,6 +473,18 @@ def to_chat_request(body: dict, custom_tool_names: set[str] | None = None,
         # 一次 assistant 回合里的多个工具调用同属一条消息，拆成多条会让上游
         # 在「上一个工具结果还没回」的校验上直接 400。
         pending_calls: list[dict] = []
+        # 当前一组连续工具结果里提升出来的图片，攒到组结束再合并成一条 user
+        # 消息（见 flush_tool_group）：多条 tool 结果之间插 user 消息会
+        # 破坏上游的成组配对校验（400 / 11148）；组内夹带的 system/developer
+        # 通知同理，也要延后到整组 tool 结果之后。
+        pending_tool_images: list[dict] = []
+        # 组内夹带的 system/developer 通知（例如客户端插入的
+        # `<image_resize_notice>`）：同样必须等本组 tool 结果全部排完再落。
+        # 否则它会插在两条 tool 结果之间，上游照样报 11148
+        # （线上实证：tool → user(图) → system(通知) → tool → user 全被拒）。
+        pending_tool_notices: list[dict] = []
+        # 是否处于「已发 assistant.tool_calls、tool 结果还没排完」的窗口。
+        tool_group_open = False
         # 待挂到下一条 assistant 消息上的推理文本（见下面 `kind == 'reasoning'`）。
         # 用 None 表示「没见到 reasoning item」，空串表示「见到了但没文本」——
         # 两者必须区分：上游的触发条件是**字段存在**，空串一样能触发它的回填。
@@ -470,6 +502,7 @@ def to_chat_request(body: dict, custom_tool_names: set[str] | None = None,
             return value
 
         def flush_calls() -> None:
+            nonlocal tool_group_open
             if pending_calls:
                 msg: dict = {
                     'role': 'assistant',
@@ -482,17 +515,49 @@ def to_chat_request(body: dict, custom_tool_names: set[str] | None = None,
                 if pending is not None:
                     attach_reasoning(msg, pending)
                 messages.append(msg)
+                # 从这里开始到本组 tool 结果（及其图片/通知）排完之前，
+                # 任何 system/developer 通知都要延后，不能插进 tool 之间。
+                tool_group_open = True
                 pending_calls.clear()
+
+        def flush_tool_group() -> None:
+            """一组工具结果收尾：图片合并成一条 user，夹带通知排在其后。
+
+            为什么不是每个 tool 后面紧跟自己的图片：上游对历史做
+            「assistant.tool_calls 后必须**成组连续**跟着 tool 结果」的配对
+            校验。user 消息插在两条 tool 结果中间（tool→user→tool→user）
+            会直接 400 `11148 tool calls and tool results do not match`，
+            该会话从此不可继续（线上实际失败：同一轮两个工具结果各带一
+            张图，客户端重试同一段历史仍全部被拒）。所以等整组 tool 结果
+            都排完后，才补这一条携带本组全部图片的 user 消息。
+
+            组内夹带的 system/developer 通知同理：它们（如客户端插入的
+            `<image_resize_notice>`）可能落在两条 tool 结果之间，直接透传
+            会把 tool 结果再次隔断，所以一并延后、排在图片之后
+            （通知原文说的是「preceding tool output」，放图片后语义仍对）。
+            """
+            nonlocal pending_tool_images, pending_tool_notices, tool_group_open
+            if pending_tool_images:
+                messages.extend(_images_as_user_messages(pending_tool_images))
+                pending_tool_images = []
+            if pending_tool_notices:
+                messages.extend(pending_tool_notices)
+                pending_tool_notices = []
+            tool_group_open = False
 
         for item in raw_input:
             if not isinstance(item, dict):
                 continue
             kind = str(item.get('type') or '')
             if kind in ('function_call', 'custom_tool_call'):
+                # 防御性收尾：工具结果后若直接跟新调用（非正常历史），先把
+                # 本组图片落成 user，保持「tool 组 → user 图片」先于新的
+                # assistant（与旧行为一致）。
+                flush_tool_group()
                 if kind == 'custom_tool_call' and not isinstance(item.get('input'), str):
                     raise CustomToolArgumentsError(
                         'Custom tool history input must be a string.')
-                name = bridge.outbound_name(item.get('name'))
+                name = bridge.outbound_name(item.get('name'), item.get('namespace'))
                 raw_arguments = (
                     json.dumps({'input': item.get('input')}, ensure_ascii=False)
                     if kind == 'custom_tool_call'
@@ -511,6 +576,24 @@ def to_chat_request(body: dict, custom_tool_names: set[str] | None = None,
                 })
                 continue
 
+            defer_notice = (
+                # 「调用已排队但 assistant 还没落」或「assistant 落了、结果还没排完」
+                # 都算在工具窗口内：通知落进来都会隔断 tool 结果配对。
+                (tool_group_open or bool(pending_calls))
+                and kind not in ('function_call_output', 'custom_tool_call_output')
+                and kind != 'reasoning'
+                and str(item.get('role') or '') in ('developer', 'system')
+            )
+            if kind not in ('function_call_output', 'custom_tool_call_output') \
+                    and kind != 'reasoning' and not defer_notice:
+                # 一组连续工具结果到此结束：先把本组图片按原顺序补成一条
+                # user，再让 flush_calls 落 assistant 消息。
+                # reasoning 不落消息、不打断分组（它与 tool 结果同批出现时
+                # 也不该把 user 插进 tool 之间）。
+                # 组内夹带的 system/developer 通知（defer_notice）同样不打断
+                # 分组：延后到本组 tool 结果排完再落，见 flush_tool_group。
+                flush_tool_group()
+
             flush_calls()
 
             if kind in ('function_call_output', 'custom_tool_call_output'):
@@ -519,7 +602,9 @@ def to_chat_request(body: dict, custom_tool_names: set[str] | None = None,
                 # 只取文字会让工具输出的图片**静默丢失**（模型看不到图）；
                 # 而把整段内容 repr 成字符串更糟 —— 图片 base64 会被当文本分词，
                 # 一张几 MB 的图就能算出上百万 token，直接撑爆上下文。
-                # 所以：文字留在 tool 消息里，图片提取出来并入紧随其后的 user 消息。
+                # 所以：文字留在 tool 消息里；图片提取出来先攒着，等这一组
+                # tool 结果全部排完后，统一合并进一条 user 消息（见
+                # flush_tool_group；顺序即语义，图片属于这批工具调用）。
                 output = item.get('output')
                 out_text, out_images = _split_tool_output(output)
                 messages.append({
@@ -527,9 +612,9 @@ def to_chat_request(body: dict, custom_tool_names: set[str] | None = None,
                     'tool_call_id': str(item.get('call_id') or ''),
                     'content': out_text,
                 })
-                # 图片必须紧跟其后（顺序即语义：它们属于这次工具调用）
-                for chunk in _images_as_user_messages(out_images):
-                    messages.append(chunk)
+                # 图片**不立即落**：插在两条 tool 结果之间会破坏上游的
+                # 成组配对校验（11148），等组结束由 flush_tool_group 补。
+                pending_tool_images.extend(out_images)
                 continue
             if kind == 'reasoning':
                 # reasoning item **不能丢**：它是 DeepSeek 多轮对话的一致性凭据。
@@ -592,6 +677,11 @@ def to_chat_request(body: dict, custom_tool_names: set[str] | None = None,
             else:
                 msg = None
             if msg is not None:
+                if defer_notice:
+                    # 这条通知落在 tool 结果之间：延后到整组排完（排在图片后），
+                    # 否则会把 tool 结果隔断触发上游 11148。
+                    pending_tool_notices.append(msg)
+                    continue
                 # 只在 assistant 消息上挂推理 —— 腾讯的校验针对 assistant 回合。
                 # 客户端把 reasoning 放在别处（少见）时不硬塞，免得造出上游不认的组合。
                 #
@@ -603,7 +693,11 @@ def to_chat_request(body: dict, custom_tool_names: set[str] | None = None,
                     if pending is not None:
                         attach_reasoning(msg, pending)
                 messages.append(msg)
+        # 历史以工具结果收尾时，本组图片还没补 user 消息。
         flush_calls()
+        # 先落未收尾的 assistant（含 tool_calls），再补图片与延后的通知，
+        # 保证「assistant → tool 组 → user 图片 → 通知」的顺序。
+        flush_tool_group()
 
         # 收尾：推理项排在**最后一条 assistant 之后**时，循环里没有「下一条
         # assistant」可以挂，它仍是待挂状态。回填到已发出的最后一条 assistant 上
@@ -678,7 +772,12 @@ def _split_tool_output(output: object) -> tuple[str, list[dict]]:
 
 
 def _images_as_user_messages(images: list[dict]) -> list[dict]:
-    """把提升出来的图片包成 user 消息（放进 content 块数组）。"""
+    """把提升出来的图片（一组）合并成一条 user 消息（content 块数组）。
+
+    调用点只有 `to_chat_request` 里的 `flush_tool_group`：必须等**整组**
+    tool 结果都排完再补这条消息，而不是紧跟每个 tool —— 见该函数注释
+    （上游成组配对校验，tool→user→tool 会 400 / 11148）。
+    """
     if not images:
         return []
     return [{'role': 'user', 'content': images}]
@@ -718,8 +817,14 @@ def _message_item(text: str, item_id: str) -> dict:
     }
 
 
-def _function_call_item(call_id: str, item_id: str, name: str, arguments: str) -> dict:
-    return {
+def _function_call_item(
+    call_id: str,
+    item_id: str,
+    name: str,
+    arguments: str,
+    namespace: str | None = None,
+) -> dict:
+    item = {
         'type': 'function_call',
         'id': item_id,
         'call_id': call_id,
@@ -727,6 +832,9 @@ def _function_call_item(call_id: str, item_id: str, name: str, arguments: str) -
         'arguments': arguments,
         'status': 'completed',
     }
+    if namespace:
+        item['namespace'] = namespace
+    return item
 
 
 def _custom_call_item(call_id: str, item_id: str, name: str, raw_input: str) -> dict:
@@ -806,7 +914,7 @@ def to_responses_object(
             continue
         fn = call.get('function') or {}
         raw_name = str(fn.get('name') or '')
-        name, restored_kind = bridge.restore(raw_name)
+        name, restored_kind, namespace = bridge.restore(raw_name)
         is_custom = restored_kind == 'custom' or raw_name in custom_tool_names
         output.append(_custom_call_item(
             str(call.get('id') or f'call_{uuid.uuid4().hex[:12]}'),
@@ -818,6 +926,7 @@ def to_responses_object(
             'fc_' + uuid.uuid4().hex[:20],
             name,
             _normalize_tool_arguments(fn.get('arguments')),
+            namespace,
         ))
     text = message.get('content')
     if isinstance(text, str) and text:
@@ -1034,13 +1143,17 @@ class _StreamTranslator:
             # custom、而 `custom_inputs` 里没有这一项，下面取值就会 KeyError 并把
             # 整条流打断。`custom_inputs` 的键恰好就是 custom 的判据
             # （名字在 custom_names 里的 seq），所以两处都用它。
-            restored_name, _kind = self.bridge.restore(state['name'])
+            restored_name, _kind, namespace = self.bridge.restore(state['name'])
             custom = seq in custom_inputs
             value = custom_inputs[seq] if custom else state['args']
             field = 'input' if custom else 'arguments'
             family = 'custom_tool_call_input' if custom else 'function_call_arguments'
-            item = (_custom_call_item if custom else _function_call_item)(
-                state['call_id'], state['id'], restored_name, value)
+            if custom:
+                item = _custom_call_item(
+                    state['call_id'], state['id'], restored_name, value)
+            else:
+                item = _function_call_item(
+                    state['call_id'], state['id'], restored_name, value, namespace)
             self.items.append(item)
             if self.custom_tool_names:
                 out.append(_event('response.output_item.added', {
