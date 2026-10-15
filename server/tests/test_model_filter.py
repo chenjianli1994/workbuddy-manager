@@ -434,12 +434,38 @@ class EffortFallbackTest(unittest.TestCase):
         self.assertEqual(out[0]['efforts'], ['low', 'high', 'max'])
         self.assertEqual(out[0]['default_effort'], 'high')
 
+    def test_deepseek_v41_flash_is_three_tier_in_both_realms(self) -> None:
+        """2026-10-15 更正：国际版此前把 deepseek-v4.1-flash 记成单档 high。
+
+        实测上游 /v2/enterprises/personal/models 对该模型（含国际版）声明
+        supportedEfforts=["low","high","max"] defaultEffort="high"；直连
+        www.workbuddy.ai 逐档实测 minimal/low/medium/high/xhigh/max 全部 200，
+        唯一 400(code 11150) 的是 off。国际版「仅 high」的来源是上游
+        effort_catalog.go 的静态表被误当产品事实，该表已同步更正。
+        """
+        for realm in ('cn', 'global'):
+            out = modelcatalog._decorate(
+                [{'id': 'deepseek-v4.1-flash', 'efforts': [], 'default_effort': ''}], realm)
+            self.assertEqual(out[0]['efforts'], ['low', 'high', 'max'], realm)
+            self.assertEqual(out[0]['default_effort'], 'high', realm)
+
     def test_realm_tables_are_not_mixed(self) -> None:
-        """同一模型在两个版本的档位不同，不能混用（上游注释明确警告过）。"""
-        cn = modelcatalog._decorate([{'id': 'deepseek-v4.1-flash', 'efforts': []}], 'cn')[0]
-        gl = modelcatalog._decorate([{'id': 'deepseek-v4.1-flash', 'efforts': []}], 'global')[0]
-        self.assertEqual(cn['efforts'], ['low', 'high', 'max'])
-        self.assertEqual(gl['efforts'], ['high'], '国际版档位被国内版覆盖了')
+        """两个版本的表不能混用 —— 用各自独占的模型验证。
+
+        注：原先这里用 deepseek-v4.1-flash「国内三档 / 国际单档」作为分表证据，
+        该差异已被实测证伪（两版本现已同为三档），故改用只在单边存在的模型。
+        """
+        gl_only = modelcatalog._decorate([{'id': 'primary-model', 'efforts': []}], 'global')[0]
+        self.assertEqual(gl_only['efforts'], ['high'])
+        gl_only_cn = modelcatalog._decorate([{'id': 'primary-model', 'efforts': []}], 'cn')[0]
+        self.assertEqual(gl_only_cn['efforts'], [],
+                         '国内版拿到了只在国际版存在的 primary-model 档位')
+
+        cn_only = modelcatalog._decorate([{'id': 'glm-5.3-flash', 'efforts': []}], 'cn')[0]
+        self.assertEqual(cn_only['efforts'], ['low', 'high', 'max'])
+        cn_only_gl = modelcatalog._decorate([{'id': 'glm-5.3-flash', 'efforts': []}], 'global')[0]
+        self.assertEqual(cn_only_gl['efforts'], [],
+                         '国际版拿到了只在 .cn 存在的 glm-5.3-flash 档位')
 
     def test_remote_wins_over_fallback(self) -> None:
         """远端给了档位就是权威 —— 兜底表不覆盖。"""

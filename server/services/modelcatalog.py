@@ -85,14 +85,33 @@ def _load_token(filename: str) -> str:
 
 # ── 推理档位静态兜底表（按版本分表，镜像上游 effort_catalog.go）──
 #
+# ⚠ 「模型支持哪些推理档位」在本机有三份副本，改一处必须同步另两处：
+#   1. workbuddy2api/internal/upstream/effort_catalog.go ——
+#      cnEffortFallback / globalEffortFallback（本表的源头，漏同步本表就是
+#      2026-10-15「面板还显示只有 high」的成因）
+#   2. workbuddy2api/internal/upstream/global_models.go 的 parseGlobalModelNames
+#      —— 远端探测桶回填（只认 supportedEfforts 数组）
+#   3. 本表 —— 管理端「模型中心」页面（跨仓库，改 Go 那边时够不着这里）
+#
 # 来源：上游 2026-09-15 PR #92 引入的产品级兜底表（其注释注明照抄官方参考仓库
 # 的 CODEBUDDY_FALLBACK_MODELS / WORKBUDDY_FALLBACK_MODELS）。腾讯接口对部分
 # 模型不返回 supportedEfforts，而官方客户端确实支持多档强度——只依赖远端会让
 # 模型中心显示「不支持推理」，与真实能力不符（用户报的 issue #8）。
 #
 # **两个版本的表绝不混用**：同一模型在两个版本下的档位可能不同
-# （deepseek-v4.1-flash：国内版 low/high/max，国际版仅 high）。
-# 这张表是「远端没给时的兜底」，远端给了就以远端为准（见 _decorate）。
+# （例：hy3 国内版 low/high，国际版也 low/high；但 primary-model 只在
+# 国际版存在）。这张表是「远端没给时的兜底」，远端给了就以远端为准
+# （见 _decorate）。
+#
+# 2026-10-15 更正：deepseek-v4.1-flash 原先在国内版记 low/high/max、国际版记
+# 仅 high，据此断言「国际版只支持一档」。实测证伪——上游
+# /v2/enterprises/personal/models 对该模型（含国际版）声明
+# supportedEfforts=["low","high","max"]、defaultEffort="high"；直连
+# www.workbuddy.ai 逐档实测 minimal/low/medium/high/xhigh/max 全部 200，
+# 唯一 400(code 11150) 的是 off。原先「国际版仅 high」的来源是上游
+# effort_catalog.go 的静态表，而该表已同步更正。故此处两个版本一致放开为
+# 三档（上游侧改动见 workbuddy2api internal/upstream/effort_catalog.go 与
+# global_models.go）。
 _EFFORT_FALLBACK: dict[str, dict[str, dict]] = {
     'cn': {
         'deepseek-v4-flash': {'efforts': ['low', 'high', 'max']},
@@ -118,7 +137,8 @@ _EFFORT_FALLBACK: dict[str, dict[str, dict]] = {
         'primary-model': {'efforts': ['high']},
         'hy4-preview-f': {'efforts': ['high'], 'default': 'high'},
         'hy3': {'efforts': ['low', 'high'], 'default': 'high'},
-        'deepseek-v4.1-flash': {'efforts': ['high']},
+        'deepseek-v4.1-flash': {'efforts': ['low', 'high', 'max'], 'default': 'high'},
+        'deepseek-v4.1-flash-sg': {'efforts': ['low', 'high', 'max'], 'default': 'high'},
         'gpt-6-astra': {'efforts': ['low', 'medium', 'high', 'xhigh', 'max'], 'default': 'high'},
         'gpt-5.6-sol': {'efforts': ['low', 'medium', 'high', 'xhigh', 'max'], 'default': 'high'},
         'gpt-5.6-terra': {'efforts': ['low', 'medium', 'high', 'xhigh', 'max'], 'default': 'high'},
@@ -147,9 +167,13 @@ def _decorate(items: list[dict], realm: str = 'cn') -> list[dict]:
     supportedEfforts，而官方客户端确实支持多档强度。只依赖远端会让模型中心
     显示「不支持推理」，与真实能力不符（用户报的 issue #8 即此）。
 
-    兜底表**按版本分表且不混用**：同一模型在两个版本下的档位可能不同
-    （deepseek-v4.1-flash：国内版三档、国际版仅 high），混用会把国际版
-    显示成支持国内版的档位。
+    兜底表**按版本分表且不混用**：两个版本的模型清单几乎不重叠
+    （如 primary-model / fast-model / balanced-model 只在国际版存在），
+    混用会把一边的模型当成另一边的来展示。
+
+    2026-10-15 更正：此前本函数注释以「deepseek-v4.1-flash 国内版三档、
+    国际版仅 high」作为「必须分表」的例证，该例证已被实测证伪（见
+    _EFFORT_FALLBACK 上方说明），两版本该模型现已同为 low/high/max。
     """
     out = []
     for m in items:
