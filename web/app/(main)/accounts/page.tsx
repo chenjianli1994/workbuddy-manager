@@ -19,9 +19,11 @@ import {
   Search,
   ArrowUpDown,
   RotateCcw,
+  Snowflake,
   Sparkles,
   StickyNote,
   Upload,
+  Scale,
   FolderInput,
   TriangleAlert,
 } from 'lucide-react';
@@ -68,8 +70,10 @@ import {ImportAccountsDialog} from '@/components/common/accounts/ImportAccountsD
 import {UploadAccountsButton} from '@/components/common/accounts/UploadAccountsButton';
 import {CreditCountdown} from '@/components/common/accounts/CreditCountdown';
 import {AccountNoteDialog} from '@/components/common/accounts/AccountNoteDialog';
+import {AccountWeightDialog} from '@/components/common/accounts/AccountWeightDialog';
 import {MoveAccountDialog} from '@/components/common/accounts/MoveAccountDialog';
 import {UpstreamFormDialog} from '@/components/common/upstreams/UpstreamFormDialog';
+import {AccountCoolingDialog} from '@/components/common/accounts/AccountCoolingDialog';
 import {AccountTaskDialog} from '@/components/common/accounts/AccountTaskDialog';
 import {useAuth} from '@/lib/auth-context';
 import {realmLabel, useRealm} from '@/lib/realm-context';
@@ -124,6 +128,10 @@ export default function AccountsPage() {
   // 备注编辑（issue #67）：记的是**哪个账号**而不是布尔——弹窗要以该账号当前的
   // 备注为初值，否则会拿上一个账号的内容去保存。
   const [noteTarget, setNoteTarget] = useState<Account | null>(null);
+  // 权重弹窗的目标账号（issue #187）：与备注分开两个弹窗 —— 备注存本端库，
+  // 权重写上游账号文件，混在一起容易让人以为「改了不用重启」。
+  const [weightTarget, setWeightTarget] = useState<Account | null>(null);
+  const [coolingTarget, setCoolingTarget] = useState<Account | null>(null);
   // 活动任务（单账号执行成长任务）的目标账号；null = 对话框关闭
   const [taskTarget, setTaskTarget] = useState<Account | null>(null);
   const [busyFile, setBusyFile] = useState<string | null>(null);
@@ -1100,6 +1108,24 @@ export default function AccountsPage() {
         >
           <StickyNote className={'h-3.5 w-3.5 ' + (a.note ? 'text-amber-600 dark:text-amber-400' : '')} />
         </Button>
+        {/* 手写权重（issue #187）：上游选号的乘数，默认 1。
+            与备注同一类「账号元数据」，所以挨着放；但它是**写上游账号文件**的，
+            改完要重载上游才生效——弹窗里写清了这一点。设过权重（≠1）时图标染成
+            主题色，否则一眼看不出这个号被特殊对待过。 */}
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 rounded-md"
+          title={`${t('accounts.weight')}${a.weight ? ' ×' + a.weight : ''}`}
+          disabled={busy}
+          onClick={() => setWeightTarget(a)}
+        >
+          <Scale
+            className={
+              'h-3.5 w-3.5 ' + (a.weight ? 'text-primary' : '')
+            }
+          />
+        </Button>
         {/* 签到按钮的可见条件把「改名停用」的账号排除在外：那种账号已完全退出
             账号池，签到等任务也停了，留着按钮只会让人以为还能签到。状态位停用
             则相反——任务照常正是它的意义，所以 (off || viaBit) 里给它留了出口。 */}
@@ -1181,6 +1207,21 @@ export default function AccountsPage() {
               </Button>
             }
           />
+        )}
+        {!paused && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className={
+              'h-7 w-7 rounded-md ' +
+              (a.cooling ? 'text-sky-600 hover:text-sky-700 dark:text-sky-400' : 'text-sky-500 hover:text-sky-600')
+            }
+            title={a.cooling ? t('accounts.adjustCooling') : t('accounts.forceCooling')}
+            disabled={busy}
+            onClick={() => setCoolingTarget(a)}
+          >
+            <Snowflake className="h-3.5 w-3.5" />
+          </Button>
         )}
         {/* 移动到分组（多账号池）：把账号文件转移到另一个分组——凭证一个
             字节不改。只有存在「别的分组」时才显示；能不能收由后端判（目标
@@ -1749,6 +1790,20 @@ export default function AccountsPage() {
         open={noteTarget !== null}
         onOpenChange={(open) => { if (!open) setNoteTarget(null); }}
         onSaved={reloadAll}
+        upstreamId={groupId}
+      />
+      <AccountWeightDialog
+        account={weightTarget}
+        open={weightTarget !== null}
+        onOpenChange={(open) => { if (!open) setWeightTarget(null); }}
+        onSaved={reloadAll}
+        upstreamId={groupId}
+      />
+      <AccountCoolingDialog
+        account={coolingTarget}
+        open={coolingTarget !== null}
+        onOpenChange={(open) => { if (!open) setCoolingTarget(null); }}
+        onSuccess={reloadAll}
         upstreamId={groupId}
       />
       <AccountTaskDialog
