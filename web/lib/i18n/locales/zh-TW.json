@@ -24,7 +24,9 @@
     "optional": "選填",
     "refresh": "重新整理",
     "edit": "編輯",
-    "delete": "刪除"
+    "delete": "刪除",
+    "previousPage": "上一頁",
+    "nextPage": "下一頁"
   },
   "state": {
     "loadFailed": "資料載入失敗",
@@ -158,7 +160,8 @@
     "hours": "{n} 小時",
     "days": "{n} 天",
     "permanent": "永久",
-    "yesterday": "昨天"
+    "yesterday": "昨天",
+    "seconds": "{n} 秒"
   },
   "expiry": {
     "expired": "已過期",
@@ -286,11 +289,14 @@
     "usageHealthTitle": "用量統計可能沒有正常累計",
     "usageHealthDetail": "今天已有 {n} 次呼叫記錄，但用量統計為 0——統計可能沒有正常寫入。可嘗試「修復統計」；若仍為 0，請查看伺服器日誌。",
     "failedHint": "今日失敗 {n} 次（不計入上方請求數）",
-    "hourlyAgg": "按小時（當日彙總）"
+    "hourlyAgg": "按小時（當日彙總）",
+    "tokensPerSec": "輸出 tok/s",
+    "throughputHint": "依 {n} 筆成功請求的生成耗時估算（僅涵蓋日誌保留期間）"
   },
   "accounts": {
     "proxyLine": "出口線路",
     "proxyDirect": "預設出口",
+    "proxyDirectOnly": "直連（不走代理）",
     "proxyMissing": "線路已失效",
     "proxySaved": "出口線路已更新",
     "title": "帳號管理",
@@ -355,6 +361,7 @@
     "groupCooling": "冷卻中",
     "groupStopped": "已停用",
     "sortDefault": "預設順序",
+    "sortLabel": "排序方式",
     "sortRemain": "有效期近的在前",
     "sortCredits": "積分少的在前",
     "sortRecent": "最近調用過的在前",
@@ -536,7 +543,8 @@
     "groupDeleted": "已刪除分組",
     "sharedInstanceTitle": "這一組和預設分組共用同一套上游實例",
     "sharedInstanceHint": "這一組的帳號檔案由面板單獨管理，而上游只讀預設分組的帳號目錄——所以放進這一組的帳號（包括在這裡新掃碼加的）都會一直顯示「未載入」，轉發與簽到也不會用到它們。要真正把帳號池分開，請在伺服器上再部署一套 workbuddy2api，再把這一組的「上游位址」改成那套實例。",
-    "sharedInstanceAction": "去「設定 → 上游」改位址"
+    "sharedInstanceAction": "去「設定 → 上游」改位址",
+    "refreshFailed": "帳號列表這次重新整理沒成功 —— 下面可能是舊資料，點重試再取一次。"
   },
   "keys": {
     "title": "API 金鑰",
@@ -605,6 +613,9 @@
     "modelPickLoading": "讀取模型清單…",
     "modelPickUnavailable": "暫時取不到模型清單，可直接手動輸入",
     "modelPickEmpty": "沒有符合的模型",
+    "freeOnly": "只看限時免費",
+    "freeSelectAll": "全選免費模型",
+    "freeBadge": "免費",
     "modelRemove": "移除 {name}",
     "create": "建立",
     "createdTitle": "金鑰建立成功",
@@ -660,7 +671,8 @@
     "upstreamDefault": "預設上游（不綁定）",
     "upstreamHint": "綁定後，這把密鑰的請求只走該上游的帳號池；未綁定 = 預設上游",
     "upstreamTag": "上游：{name}",
-    "upstreamDisabledSuffix": "（已停用）"
+    "upstreamDisabledSuffix": "（已停用）",
+    "upstreamsFailed": "上游清單沒取到 —— 新建金鑰的「綁定上游」只會顯示預設項，先重試再建立。"
   },
   "upstreams": {
     "title": "多上游（帳號池分組）",
@@ -1195,7 +1207,16 @@
     "ghPlaceholder": "github_pat_... 或 ghp_...",
     "ghDesc": "未認證存取 GitHub 每小時只有 60 次，共用出口（容器/系統代理）很容易被同出口的人打滿，表現就是「偵測更新」失敗。填一個 Token 後配額是 5000 次/小時；只要能讀公共倉庫的 Releases 就好。留空 = 不認證（與現在一致）。",
     "ghTitle": "GitHub Token（版本偵測與一鍵更新）",
-    "staleNote": "下面顯示的是 {at} 的舊結果 —— **不能據此判斷有沒有新版本**。",
+    "mirrorTitle": "GitHub 鏡像加速（中國大陸網路）",
+    "mirrorDesc": "直連 GitHub 逾時、下載發布包卡住時，填一個加速服務的基址（如 `https://gh-proxy.com/`）。版本偵測與發布包下載都會先走鏡像，失敗自動回退直連。鏡像會把請求轉給第三方，因此**走鏡像時不會送出上面的 Token**；公開倉庫的下載本身不需要它。**鏡像同時參與版本資訊與摘要的取得，等同於把它作為更新來源 —— 請只填寫你信任的服務。** 留空 = 直連。",
+    "mirrorSaved": "鏡像已儲存，已重新偵測",
+    "mirrorCleared": "鏡像已清除，恢復直連",
+    "mirrorClear": "清除",
+    "mirrorPresets": "常用：",
+    "mirrorActive": "目前生效：{value}（下載失敗會自動回退直連）",
+    "mirrorFromEnv": "目前用的是部署時注入的環境變數（WB_GITHUB_MIRROR）：{value}",
+    "mirrorNone": "未設定：全部直連 GitHub。",
+    "staleNote": "下面顯示的是 {at} 的舊結果 —— 不能據此判斷有沒有新版本。",
     "checkFailedHint": "按「重新偵測」再試一次。未認證存取 GitHub 有每小時次數限制，被限流時就會這樣。",
     "checkFailed": "本次偵測沒有取得遠端資料",
     "allUpToDate": "管理端與上游均為最新版本",
@@ -1208,6 +1229,10 @@
     "changesTruncated": "僅顯示最近 {n} 筆，完整清單見倉庫比較頁",
     "latestCommit": "最新提交：{subject}",
     "updateHint": "點下方按鈕即可更新，帳號與設定會自動保留。",
+    "releaseNotes": "本次更新內容",
+    "hideReleaseNotes": "收起更新內容",
+    "upstreamChanged": "這個版本還包含上游更新，點「全部更新」會一併同步上游並重建容器。",
+    "updateBoth": "全部更新（含上游）",
     "updateUpstream": "更新上游",
     "updateManager": "更新管理端",
     "updateStarted": "更新已開始",
@@ -1277,7 +1302,8 @@
     "clearResult": "清除記錄",
     "clearResultTitle": "清除上次更新的結果與日誌？",
     "clearResultDesc": "只會刪掉上次更新的結果與日誌（update.log）。已安裝版本、帳號與設定不受影響；更新進行中無法清除。",
-    "cleared": "已清除上次更新的記錄"
+    "cleared": "已清除上次更新的記錄",
+    "loadFailed": "暫時取不到更新資訊（服務可能正在重新啟動）—— 「目前版本 / 是否有新版本」現在不可信。"
   },
   "pgSync": {
     "loading": "正在讀取備份設定…",
@@ -1481,6 +1507,9 @@
     "proxyRoutesDesc": "代理池：帳號可以各自綁定一條線路，也可以跟隨池策略自動分配（依權重／策略挑，間隔內固定）。面板自己發往騰訊的請求依此出網。",
     "proxyEmpty": "還沒有線路",
     "proxyEmptyDesc": "點右上角「新增線路」建立一條，或在帳號頁給帳號綁定出口。",
+    "proxyNoMatch": "沒有符合的線路",
+    "proxyNoMatchDesc": "沒有名稱、位址或綁定帳號包含「{query}」的線路。",
+    "proxyClearSearch": "清除搜尋",
     "proxyAdd": "新增線路",
     "proxyEdit": "編輯線路",
     "proxyDialogDesc": "名稱供帳號下拉選擇；位址支援 http / https / socks5 / socks5h。",
@@ -1535,7 +1564,9 @@
     "proxyWeight": "權重",
     "proxyWeightHint": "池內依權重分攤、挑選時權重越大越常被選中（預設 100）。只有一條線路時不必改。",
     "proxyBindingsTitle": "綁定帳號：{name}",
+    "proxyBindingFor": "帳號 {name} 的線路",
     "proxyBindingsEmpty": "還沒有帳號（先去「帳號」頁新增）",
+    "proxyBindingsLoading": "正在讀取帳號…",
     "proxyAutoAssign": "自動分配",
     "proxyAutoAssignHint": "目前未綁定 {count} 台；先挑沒綁線路的，其次依暱稱穩定排序",
     "proxyAutoAssignRun": "開始分配",
@@ -1549,9 +1580,11 @@
     "proxyStrategyRoundRobin": "輪詢",
     "proxyStrategyRandom": "隨機",
     "proxyStrategyLeastConnections": "最少呼叫",
+    "proxyStrategyLabel": "線路策略",
     "proxyDisabledBadge": "已停用",
     "proxyInPool": "加入池",
     "proxyFollowPool": "預設（跟隨池策略）",
+    "proxyDirectOnly": "直連（不走代理）",
     "proxyBindingsManagerTitle": "綁定管理",
     "proxyBindingsManagerDesc": "每個帳號最多綁一條線路；選「預設（跟隨池策略）」就由池按策略分配。",
     "proxyAutoAssignDesc": "把一批還沒綁線路的帳號自動安排到這條線路上（挑人規則穩定，不會每次挑到不同的一批）。",
@@ -1774,7 +1807,10 @@
     "让「参与调度」开关只摘除转发流量（签到 / 保活照常、积分与凭证保持活跃）。不开启时关闭调度会回退为「改文件名」，账号会完全退出账号池、任务一并停止。**需重启上游容器生效**；且上游要求 api_key 非空，否则拒绝启动": "讓「參與調度」開關只摘除轉發流量（簽到 / 保活照常、積分與憑證保持活躍）。不開啟時關閉調度會回退為「改檔名」，帳號會完全退出帳號池、任務一併停止。**需重啟上游容器生效**；且上游要求 api_key 非空，否則拒絕啟動",
     "账号页的「参与调度」开关走哪条路。**开启后**上游提供停用接口：关闭调度只摘除转发流量，签到与令牌保活照常执行（积分与凭证保持活跃）；不开启则回退为改文件名，那会让账号完全退出账号池、任务也一并停止。改动后**需重启上游容器**才生效（上游只在启动时读这个开关）。": "帳號頁的「參與調度」開關走哪條路。**開啟後**上游提供停用介面：關閉調度只摘除轉發流量，簽到與權杖保活照常執行（積分與憑證保持活躍）；不開啟則回退為改檔名，那會讓帳號完全退出帳號池、任務也一併停止。改動後**需重啟上游容器**才生效（上游只在啟動時讀這個開關）。",
     "任务随机延迟须为 0～60 的整数，账号间隔须为 0～600 的整数": "任務隨機延遲須為 0～60 的整數，帳號間隔須為 0～600 的整數",
-    "账号最短间隔不能大于最长间隔": "帳號最短間隔不能大於最長間隔"
+    "账号最短间隔不能大于最长间隔": "帳號最短間隔不能大於最長間隔",
+    "秒": "秒",
+    "分钟": "分鐘",
+    "请求上限（旧版上游）": "請求上限（舊版上游）"
   },
   "redPacket": {
     "title": "紅包",
@@ -1822,7 +1858,7 @@
     "revokedTag": "已收回",
     "revoke": "收回",
     "confirmRevoke": "收回這個紅包？",
-    "confirmRevokeDesc": "會**刪除**這 {n} 個金鑰 —— 它們會立刻從金鑰列表消失，也不能再用。已經用掉的額度不會退回。",
+    "confirmRevokeDesc": "會刪除這 {n} 個金鑰 —— 它們會立刻從金鑰列表消失，也不能再用。已經用掉的額度不會退回。",
     "revoked": "已收回",
     "revokedDetail": "停用了 {n} 個金鑰",
     "detailTitle": "紅包詳情",

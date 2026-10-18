@@ -187,7 +187,7 @@ export default function AccountsPage() {
    * 留着上一组的账号渲染，分组按钮已经写着新分组了、列表却还是旧分组的人——那正是
    * 这个 hook 要消灭的谎话（同 `tasks` 的 `realm`）。
    */
-  const {values, isInitialLoading, isInitialFailed, isRefreshing, reload} =
+  const {values, errors, isInitialLoading, isInitialFailed, isRefreshing, reload} =
     useAsyncAll({pool: () => accountApi.list(groupId)}, [groupId]);
 
   /**
@@ -282,7 +282,13 @@ export default function AccountsPage() {
   //
   // 走 reload（刷新模式）：只把新数据换上去，**不**重走首屏流程——否则骨架会每
   // 30 秒闪一次。分组清单不随心跳刷新（它变的是「有哪些分组」，不是运行时状态）。
-  useHeartbeat(reload, 30000);
+  //
+  // 心跳同时刷**上游状态**（poolStatus）：只刷账号池的话，页头那组「可用 / 冷却」
+  // 会停在进页面那一刻；账号行内的冷却来自 pool 的合并结果，本来就会刷。
+  const heartbeatReload = useCallback(
+    () => { void reload(); void poolStatus.reload(); },
+    [reload, poolStatus.reload]);
+  useHeartbeat(heartbeatReload, 30000);
 
   /** 刷新所有账号的实时积分（直接向腾讯查询，非上游缓存值） */
   const [creditsBusy, setCreditsBusy] = useState(false);
@@ -849,7 +855,7 @@ export default function AccountsPage() {
         </span>
         {fromSnapshot ? (
           <span
-            className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] leading-3 text-muted-foreground"
+            className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] leading-3 text-muted-foreground"
             title={t('accounts.snapshotTitle')}
           >
             {t('accounts.snapshot')}
@@ -957,13 +963,19 @@ export default function AccountsPage() {
     || (accounts ?? []).some((a) => a.proxy);   // accounts 可能还没取到
 
   function renderProxy(a: Account) {
-    if (!isAdmin) return <span className="text-xs">{a.proxy || t('accounts.proxyDirect')}</span>;
+    const direct = a.proxy === '__direct__';
+    if (!isAdmin) {
+      return <span className="text-xs">{direct ? t('accounts.proxyDirectOnly') : (a.proxy || t('accounts.proxyDirect'))}</span>;
+    }
     return (
-      <Select value={a.proxy ? `route:${a.proxy}` : 'default'} disabled={proxyRoutes === null || busyFile === a.file}
+      <Select value={direct ? '__direct__' : (a.proxy ? `route:${a.proxy}` : 'default')}
+              disabled={proxyRoutes === null || busyFile === a.file}
               onValueChange={async (value) => {
                 setBusyFile(a.file);
                 try {
-                  await accountApi.setProxy(a.file, value === 'default' ? '' : value.slice(6), groupId);
+                  const next = value === 'default' ? ''
+                    : value === '__direct__' ? '__direct__' : value.slice(6);
+                  await accountApi.setProxy(a.file, next, groupId);
                   notify.ok(t('accounts.proxySaved'));
                   await reloadAll();
                 } catch (error) { notify.err(errText(error)); }
@@ -974,6 +986,7 @@ export default function AccountsPage() {
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="default">{t('accounts.proxyDirect')}</SelectItem>
+          <SelectItem value="__direct__">{t('accounts.proxyDirectOnly')}</SelectItem>
           {a.proxy && !(proxyRoutes ?? []).includes(a.proxy) &&
             <SelectItem value={`route:${a.proxy}`}>{a.proxy} ({t('accounts.proxyMissing')})</SelectItem>}
           {(proxyRoutes ?? []).map((route) => <SelectItem key={route} value={`route:${route}`}>{route}</SelectItem>)}
@@ -1002,7 +1015,7 @@ export default function AccountsPage() {
         </div>
         {issued != null && (
           <div
-            className="mt-1 text-[10px] text-muted-foreground/70"
+            className="mt-1 text-[11px] text-muted-foreground"
             title={t('accounts.issuedAt', {at: fmtDateTime(issued)})}
           >
             {t('accounts.lastRenewed', {ago: fmtAgo(issued)})}
@@ -1093,8 +1106,11 @@ export default function AccountsPage() {
     // 打开开关会走启用路径，后端顺带调上游 revive 解除系统禁用位（issue #115）。
     const off = paused || viaBit;
     const hasClearableState = a.cooling === true || rateLimitedModels(a).length > 0;
+    // flex-wrap：管理员 + 国内版 + 多分组时这一行最多 10–11 个图标（≈320px），
+    // 手机卡片内容宽度只有 260–300px，不换行会把最右侧的「停用 / 删除」裁掉，
+    // 而且外层 overflow-hidden 让它无法横向滚动。
     return (
-      <div className="flex justify-end gap-1">
+      <div className="flex flex-wrap justify-end gap-1">
         {/* 备注（issue #67）：只动本端库里的一行文本，不碰上游、不重启容器，
             所以放在最前——它是最轻的动作。任何状态下的账号都能写备注：
             停用的号恰恰更容易忘了它是谁。 */}
@@ -1474,6 +1490,11 @@ export default function AccountsPage() {
       {/* 部分取数失败：**不能**升级成整页错误——账号列表本身可能是好的，
           把它顶掉等于因为一个配件坏掉就说「什么都看不到」。逐条说清是哪一份、
           以及它会让界面上的哪个地方失真。 */}
+      {/* 首屏成功之后**刷新失败**：以前完全无声，界面继续显示旧列表，用户以为
+          看到的是最新的。首屏失败另有整页/骨架分支，这里只报「刷新没成功」。 */}
+      {!isInitialLoading && !isInitialFailed && 'pool' in errors && (
+        <LoadError message={t('accounts.refreshFailed')} onRetry={reload} />
+      )}
       {upstreamFailed && (
         <LoadError message={t('accounts.upstreamStatusFailed')} onRetry={reload} />
       )}
@@ -1533,7 +1554,7 @@ export default function AccountsPage() {
             <div className="flex shrink-0 items-center gap-1.5">
               <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground" />
               <Select value={sort} onValueChange={(v) => { setSort(v as SortKey); setPage(1); }}>
-                <SelectTrigger className="h-9 w-[150px] bg-background"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="h-9 w-[150px] bg-background" aria-label={t('accounts.sortLabel')}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="recent">{t('accounts.sortRecent')}</SelectItem>
                   <SelectItem value="remain">{t('accounts.sortRemain')}</SelectItem>
@@ -1564,8 +1585,9 @@ export default function AccountsPage() {
                     >
                       {a.nickname || t('accounts.unnamed')}
                     </div>
+                    <div className="truncate font-mono text-[11px] text-muted-foreground">{a.uid}</div>
                     {a.note ? (
-                      <div className="truncate text-[10px] text-muted-foreground" title={a.note}>
+                      <div className="truncate text-[11px] text-muted-foreground" title={a.note}>
                         {t('accounts.noteLabel')}{a.note}
                       </div>
                     ) : null}
@@ -1637,7 +1659,7 @@ export default function AccountsPage() {
                         {a.nickname || t('accounts.unnamed')}
                       </div>
                       {a.note ? (
-                        <div className="truncate text-[10px] text-muted-foreground" title={a.note}>
+                        <div className="truncate text-[11px] text-muted-foreground" title={a.note}>
                           {t('accounts.noteLabel')}{a.note}
                         </div>
                       ) : null}
@@ -1732,6 +1754,7 @@ export default function AccountsPage() {
                 variant="outline"
                 size="icon"
                 className="h-7 w-7 rounded-md"
+                aria-label={t('common.previousPage')}
                 disabled={paged.page <= 1}
                 onClick={() => setPage(paged.page - 1)}
               >
@@ -1741,6 +1764,7 @@ export default function AccountsPage() {
                 variant="outline"
                 size="icon"
                 className="h-7 w-7 rounded-md"
+                aria-label={t('common.nextPage')}
                 disabled={paged.page >= paged.pages}
                 onClick={() => setPage(paged.page + 1)}
               >
