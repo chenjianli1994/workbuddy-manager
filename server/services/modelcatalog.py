@@ -99,19 +99,22 @@ def _load_token(filename: str) -> str:
 # 模型中心显示「不支持推理」，与真实能力不符（用户报的 issue #8）。
 #
 # **两个版本的表绝不混用**：同一模型在两个版本下的档位可能不同
-# （例：hy3 国内版 low/high，国际版也 low/high；但 primary-model 只在
-# 国际版存在）。这张表是「远端没给时的兜底」，远端给了就以远端为准
-# （见 _decorate）。
+# （deepseek-v4.1-flash：国内版 low/high/max，国际版 low/high/max）。
+# 这张表是「远端没给时的兜底」，远端给了就以远端为准（见 _decorate）。
 #
-# 2026-10-15 更正：deepseek-v4.1-flash 原先在国内版记 low/high/max、国际版记
-# 仅 high，据此断言「国际版只支持一档」。实测证伪——上游
+# _EFFORT_EXTEND 是**产品能力已更新、模型接口元数据还没跟上**时的补档：
+# 2026-10 issue #238，国际版官方客户端已能选 Max，但模型接口仍只回 high。
+# 只在远端/兜底已有档位时追加，不会给未知模型凭空造档位。
+#
+# 2026-10-15 本地更正（保留）：deepseek-v4.1-flash 原先在国内版记 low/high/max、
+# 国际版记仅 high，据此断言「国际版只支持一档」。实测证伪——上游
 # /v2/enterprises/personal/models 对该模型（含国际版）声明
 # supportedEfforts=["low","high","max"]、defaultEffort="high"；直连
-# www.workbuddy.ai 逐档实测 minimal/low/medium/high/xhigh/max 全部 200，
-# 唯一 400(code 11150) 的是 off。原先「国际版仅 high」的来源是上游
-# effort_catalog.go 的静态表，而该表已同步更正。故此处两个版本一致放开为
-# 三档（上游侧改动见 workbuddy2api internal/upstream/effort_catalog.go 与
-# global_models.go）。
+# www.workbuddy.ai 逐档实测 minimal/low/medium/high/xhigh/max 全部 200，唯一
+# 400(code 11150) 的是 off。原「国际版仅 high」的来源是上游 effort_catalog.go
+# 的静态表，而该表已同步更正。故两个版本一致放开为三档（上游侧改动见
+# workbuddy2api internal/upstream/effort_catalog.go 与 global_models.go）。
+# 官方 v2.8.0 的 _EFFORT_EXTEND 走的是同一事实的反方向兜底，两者并存不冲突。
 _EFFORT_FALLBACK: dict[str, dict[str, dict]] = {
     'cn': {
         'deepseek-v4-flash': {'efforts': ['low', 'high', 'max']},
@@ -154,6 +157,11 @@ _EFFORT_FALLBACK: dict[str, dict[str, dict]] = {
     },
 }
 
+_EFFORT_EXTEND: dict[str, dict[str, list[str]]] = {
+    # issue #238：官方客户端已可选 Max，接口 supportedEfforts 仍为 ['high']。
+    'global': {'deepseek-v4.1-flash': ['max']},
+}
+
 
 def _decorate(items: list[dict], realm: str = 'cn') -> list[dict]:
     """规范化模型条目，并按三级规则补齐推理档位。
@@ -170,6 +178,9 @@ def _decorate(items: list[dict], realm: str = 'cn') -> list[dict]:
     兜底表**按版本分表且不混用**：两个版本的模型清单几乎不重叠
     （如 primary-model / fast-model / balanced-model 只在国际版存在），
     混用会把一边的模型当成另一边的来展示。
+
+    远端元数据滞后于产品客户端时，`_EFFORT_EXTEND` 在已有档位上补差
+    （issue #238）；只在 efforts 非空时追加，避免给未知模型造档位。
 
     2026-10-15 更正：此前本函数注释以「deepseek-v4.1-flash 国内版三档、
     国际版仅 high」作为「必须分表」的例证，该例证已被实测证伪（见
@@ -188,6 +199,10 @@ def _decorate(items: list[dict], realm: str = 'cn') -> list[dict]:
             cap = _EFFORT_FALLBACK.get(realm, {}).get(mid)
             efforts = list(cap['efforts']) if cap else []
             eff_default = str(cap.get('default') or '') if cap else ''
+        if efforts:
+            for extra in _EFFORT_EXTEND.get(realm, {}).get(mid, ()):
+                if extra not in efforts:
+                    efforts.append(extra)
         # 默认档必须在支持列表内才有效（镜像上游的 containsEffort 校验）
         if eff_default and eff_default not in efforts:
             eff_default = ''

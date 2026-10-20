@@ -1105,7 +1105,14 @@ export default function AccountsPage() {
     // 「连通性测试通过」确认凭证没问题的）。它归「参与调度」列那个开关管：
     // 打开开关会走启用路径，后端顺带调上游 revive 解除系统禁用位（issue #115）。
     const off = paused || viaBit;
-    const hasClearableState = a.cooling === true || rateLimitedModels(a).length > 0;
+    // 清除冷却入口的显示判据：账号级冷却 / 模型级冷却 / 强制冷却。
+    // v2.8.0 起官方把「强制冷却」也同步写进 manual_disabled（manual_reason 以
+    // 「手动冷却」开头），所以它同样算「可清除状态」，否则这条路径下没有入口。
+    const hasClearableState =
+      a.cooling === true ||
+      rateLimitedModels(a).length > 0 ||
+      (a.manual_disabled === true &&
+        Boolean(a.manual_reason && a.manual_reason.startsWith('手动冷却')));
     // 手机卡片宽度只有 260–300px，必须换行（否则最右侧的停用/删除被裁掉）；
     // 桌面表格空间足够，固定一行 —— 否则窄的「操作」列会把图标挤成两行
     // （issue #151 的后续反馈）。表格容器自身可横向滚动，md 以上不再换行。
