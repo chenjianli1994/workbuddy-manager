@@ -124,7 +124,16 @@ LOCK_TTL = 3600
 
 
 def _updater_script() -> Path:
-    """定位更新脚本：优先仓库内 deploy/update.py。"""
+    """定位更新脚本。
+
+    **优先 `server/deploy/update.py`**：它随 `server/` 一起被替换，能保证
+    「面板代码已经是新版，但根目录 deploy/update.py 还是旧版」时，下一次更新
+    用的是新版更新器。旧版更新器没有随包同步逻辑，只靠根目录那份会让
+    「随包上游与本机不一致」永远消不掉（issue #240）。
+    """
+    packaged = config.ROOT / 'server' / 'deploy' / 'update.py'
+    if packaged.is_file():
+        return packaged
     candidate = config.ROOT / 'deploy' / 'update.py'
     if candidate.is_file():
         return candidate
@@ -1086,6 +1095,10 @@ def check_updates(force: bool = False) -> dict:
     # 只有远端确实更新才提示；不能只判「不相等」，否则当前版本领先于缓存里的
     # 旧 latest 时会冒出降级提示（如 v1.0.5 → v1.0.4）
     manager_has = bool(m_latest) and _version_newer(m_latest, current_manager)
+    # 这次检查失败、current 值是上次缓存时，不能拿它断言「上游不一致」：
+    # 缓存可能还是上一个 Release 的 upstream-id，会把已经同步好的机器一直
+    # 显示成「需要同步」。下次检查成功后再判断。
+    manager_stale = bool(cache.get('manager', {}).get('stale'))
     local_upstream_id = _local_upstream_id()
     release_upstream_id = str(cache.get('manager', {}).get('upstream_id') or '')
 
@@ -1103,7 +1116,7 @@ def check_updates(force: bool = False) -> dict:
             # 远端包内上游 id 与本机不一致（含老部署没有 .upstream-id）：
             # 界面把主按钮改成「全部更新」，避免面板升了、上游还是旧代码。
             'upstream_changed': bool(
-                release_upstream_id
+                release_upstream_id and not manager_stale
                 and (not local_upstream_id or release_upstream_id != local_upstream_id)),
             'error': str(cache.get('manager', {}).get('error') or ''),
             # 「查不动」与「查到了、但仓库不存在」不是一回事：前者是暂时性故障，
