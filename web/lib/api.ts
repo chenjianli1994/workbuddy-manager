@@ -38,6 +38,10 @@ import type {
   Me,
   ModelCatalog,
   ModelListResponse,
+  NodeApplyResult,
+  NodeList,
+  NodeScanJob,
+  NodeSourceList,
   Page,
   PgSyncConfig,
   PgSyncConfigResponse,
@@ -665,6 +669,19 @@ export const proxyApi = {
   import: (text: string) =>
     post<{imported: number; problems: string[]}>('/api/proxy-routes/import', {text}),
   probe: (name: string) => post<ProxyProbe>('/api/proxy-routes/probe', {name}),
+  /**
+   * 批量探测全部线路：一次跑完并落库，返回可用 / 失联名单。
+   * 不传 names 就是全部；限流在服务端（并发 4），这里不用自己排。
+   */
+  probeAll: (names?: string[]) =>
+    post<{
+      results: Record<string, ProxyProbe>;
+      total: number;
+      ok_count: number;
+      fail_count: number;
+      ok_names: string[];
+      fail_names: string[];
+    }>('/api/proxy-routes/probe-all', names && names.length ? {names} : {}),
   /** 绑定管理：全部账号 + 各自绑定的线路（空 = 跟随池策略） */
   bindings: (upstreamId?: number | null) =>
     get<RouteBindingsResponse>('/api/proxy-routes/bindings' + groupQs(upstreamId)),
@@ -681,6 +698,43 @@ export const proxyApi = {
                            global_proxy_enabled?: boolean}) =>
     put<ProxySettings>('/api/settings/proxy', body),
   probeGlobal: () => post<ProxyProbe>('/api/settings/proxy/probe', {}),
+};
+
+/* ── 节点探测（订阅 → 临时隧道 → 常驻线路） ──────────────
+ *
+ * 与 proxyApi 同一套包装：同一个 http 实例（带 BASE_PATH 与 withCredentials）、
+ * 同一个错误处理（errText 过短语表）。扫描是**后台任务**，POST /scan 只负责
+ * 起任务并回第一份状态，进度靠 scanStatus 轮询。
+ */
+export const nodeApi = {
+  sources: () => get<NodeSourceList>('/api/nodes/sources'),
+  /** 字段都可选，只改传了的；url 里带 *** 时服务端沿用已存的那份 */
+  saveSources: (body: {
+    subs?: {name: string; url: string; enabled: boolean}[];
+    db_path?: string;
+    db_enabled?: boolean;
+    regions?: string[];
+    front_port?: number;
+    singbox_exe?: string;
+    concurrency?: number;
+    timeout?: number;
+  }) => put<NodeSourceList>('/api/nodes/sources', body),
+  /** refresh=true 重新拉订阅；false 用缓存（默认） */
+  list: (refresh = false) => post<NodeList>('/api/nodes/list', {refresh}),
+  /** ids 非空 = 只测这些；已有扫描在跑时后端回 409 */
+  scan: (body: {regions?: string[]; ids?: string[]; concurrency?: number; timeout?: number}) =>
+    post<{job: NodeScanJob}>('/api/nodes/scan', body),
+  scanStatus: () => get<NodeScanJob>('/api/nodes/scan'),
+  /** 协作式取消：置标志位，当前这条测完就停 */
+  cancel: () => post<{ok: boolean; running: boolean}>('/api/nodes/scan/cancel'),
+  apply: (body: {
+    ids: string[];
+    assign?: {count: number; include_bound: boolean};
+    verify?: boolean;
+  }) => post<NodeApplyResult>('/api/nodes/apply', body),
+  restartTunnel: () =>
+    post<{restarted: boolean; listening: number[]; missing: number[]}>(
+      '/api/nodes/tunnel/restart', {}),
 };
 
 export const settingsApi = {

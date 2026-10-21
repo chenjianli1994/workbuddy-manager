@@ -289,7 +289,11 @@ export interface ProxyRoute {
   /** 绑了 ≥3 台时的风控提示（同一个出口 IP 上的号容易被上游按 IP 聚类） */
   shared_warning?: boolean;
   /** 上次测试的结果（面板里记着） */
-  probe?: {ok: boolean; ms: number; at: number; exit_ip?: string; error?: string} | null;
+  probe?: {
+    ok: boolean; ms: number; at: number;
+    /** 出口 IP 与归属地：刷新页面后仍能直接看到「这条线路出口落在哪」 */
+    exit_ip?: string; exit_info?: string; error?: string;
+  } | null;
 }
 
 export interface RouteAccount {
@@ -1521,4 +1525,125 @@ export interface PgSyncTestResult {
   ok: boolean;
   message: string;
   server_version?: string;
+}
+
+/* ── 节点探测（订阅 / v2rayN → 临时隧道 → 常驻线路） ─────────────
+ *
+ * 形状以 docs/节点探测与线路生成.md 第 4、6 节为准（契约冻结）。
+ * 注意 `id` 是跨模块唯一的引用：节点列表接口**不给** uuid / outbound，
+ * 探测与转线路一律用 id 指代，凭据不出现在这些结构里。
+ */
+
+/** 一个节点源：订阅（sub）或 v2rayN 节点库（db） */
+export interface NodeSource {
+  kind: 'sub' | 'db';
+  name: string;
+  /** 订阅地址；查询参数已脱敏成 ***（db 源没有这个字段） */
+  url?: string;
+  /** db 源的文件路径 */
+  path?: string;
+  enabled: boolean;
+  count: number;
+  /** 上次成功拉取的时刻（0 = 从未） */
+  fetched_at: number;
+  error: string;
+}
+
+/** 节点探测的持久化设置（`node_scan` 那一份） */
+export interface NodeSettings {
+  subs: {name: string; url: string; enabled: boolean}[];
+  db_path: string;
+  db_enabled: boolean;
+  regions: string[];
+  front_port: number;
+  singbox_exe: string;
+  concurrency: number;
+  timeout: number;
+}
+
+/** GET/PUT /api/nodes/sources */
+export interface NodeSourceList {
+  sources: NodeSource[];
+  settings: NodeSettings;
+  /** 探测用的 sing-box 可执行文件（找不到时 exists=false，探测会全部失败） */
+  singbox: {exe: string; exists: boolean; version: string};
+  /** 前置隧道：v2rayN 的 socks 口，没开时所有节点都测不通 */
+  front: {port: number; alive: boolean};
+}
+
+/** 订阅 / 节点库里的一条节点（不含凭据） */
+export interface NodeItem {
+  id: string;
+  source: 'sub' | 'db';
+  source_name: string;
+  remark: string;
+  /** 'JP' | 'SG' | 'HK' | ''（识别不出 / 其它区域） */
+  region: string;
+  protocol: string;
+  server: string;
+  port: number;
+  tls: boolean;
+  reality: boolean;
+  transport: string;
+  /** false = 转不成 sing-box outbound，列表要标出来 */
+  usable: boolean;
+  reason: string;
+}
+
+/** POST /api/nodes/list */
+export interface NodeList {
+  nodes: NodeItem[];
+  /** total / JP / SG / HK / other，其余区域按需追加 */
+  counts: {total: number; other: number} & Record<string, number>;
+  problems: string[];
+}
+
+/** 单条探测结果 */
+export interface NodeScanResult {
+  id: string;
+  remark: string;
+  region: string;
+  protocol: string;
+  ok: boolean;
+  ms: number;
+  exit_ip: string;
+  exit_info: string;
+  error: string;
+  /** 「reality 经前置隧道不可用」这类已知限制的说明，与 error 分开显示 */
+  note: string;
+  scanned_at: number;
+}
+
+/** GET /api/nodes/scan（后台任务状态） */
+export interface NodeScanJob {
+  running: boolean;
+  started_at: number;
+  finished_at: number;
+  total: number;
+  done: number;
+  ok: number;
+  fail: number;
+  current: string;
+  regions: string[];
+  results: NodeScanResult[];
+  error: string;
+}
+
+/** 一键转线路时生成的一条常驻线路 */
+export interface NodeApplyRoute {
+  name: string;
+  port: number;
+  remark: string;
+  exit_ip: string;
+  ok: boolean;
+}
+
+/** POST /api/nodes/apply */
+export interface NodeApplyResult {
+  routes: NodeApplyRoute[];
+  written: number;
+  config_path: string;
+  tunnel: {restarted: boolean; listening: number[]; missing: number[]};
+  assigned: number;
+  skipped: string[];
 }

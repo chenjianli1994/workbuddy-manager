@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import os
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
@@ -152,6 +153,56 @@ async def probe_proxy_route(body: dict = Body(...),
         raise _wrap(exc) from exc
     routesvc.record_probe(str(body.get('name') or ''), result)
     return result
+
+
+@router.post('/proxy-routes/probe-all')
+async def probe_all_proxy_routes(request: Request,
+                                 body: dict = Body(default={}),
+                                 upstream_id: int | None = Query(None),
+                                 user: dict = Depends(security.require_session_admin)) -> dict:
+    """批量探测所有线路，直接筛出「现在还能用」的那几条。
+
+    逐条点「测试」在 5 条线路上要等十几秒，而线路是活的会随时间漂移
+    （节点下线、前置隧道断开、订阅后端换 IP），所以这里一次跑完并全部落库，
+    列表里显示的就是刚刚探测的结果，不是几天前的旧记录。
+
+    并发上限压到 4：单条探测内部自带 timeout，但所有这些线路共用同一个前端
+    （sing-box → v2rayN 的 socks 10808），同时建隧道会排队，并发太高会把
+    本来可用的线路挤成超时，误判成失联。
+    """
+    names = [item['name'] for item in routesvc.list_routes(_auth_dir(upstream_id))]
+    wanted = body.get('names') if isinstance(body, dict) else None
+    if isinstance(wanted, list) and wanted:
+        keep = {str(n) for n in wanted}
+        picked = [n for n in names if n in keep]
+        names = picked or names
+
+    sem = asyncio.Semaphore(4)
+
+    async def one(name: str) -> tuple[str, dict]:
+        async with sem:
+            try:
+                result = await routesvc.probe_route(name, timeout=20.0)
+            except routesvc.RouteError as exc:
+                result = {'ok': False, 'ms': 0, 'error': str(exc)}
+            routesvc.record_probe(name, result)
+            return name, result
+
+    pairs = await asyncio.gather(*(one(n) for n in names))
+    results = {name: res for name, res in pairs}
+    ok_names = [n for n in names if results[n].get('ok')]
+    fail_names = [n for n in names if not results[n].get('ok')]
+    security.audit(user, 'probe_proxy_routes_all', '',
+                   f'探测 {len(names)} 条：可用 {len(ok_names)}，失联 {len(fail_names)}；'
+                   f'来源 {client_ip(request)}')
+    return {
+        'results': results,
+        'total': len(names),
+        'ok_count': len(ok_names),
+        'fail_count': len(fail_names),
+        'ok_names': ok_names,
+        'fail_names': fail_names,
+    }
 
 
 @router.get('/proxy-routes/bindings')

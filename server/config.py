@@ -70,6 +70,12 @@ DB_PATH = Path(_env('WB_DB', str(DATA_DIR / 'manager.db')))
 USERS_FILE = Path(_env('WB_USERS_FILE', str(DATA_DIR / 'users.json')))
 STATIC_DIR = Path(_env('WB_STATIC_DIR', str(ROOT / 'web' / 'out')))
 
+# 节点探测（订阅 → 临时 sing-box → 出口 IP）
+NODESCAN_DIR = Path(_env('WB_NODESCAN_DIR', str(DATA_DIR / 'nodescan')))
+V2RAYN_DB = Path(_env('WB_V2RAYN_DB', ''))            # 空 = 自动探测
+SINGBOX_EXE = Path(_env('WB_SINGBOX_EXE', ''))        # 空 = 自动探测
+NODESCAN_FRONT_PORT = _env_int('WB_NODESCAN_FRONT_PORT', 10808)
+
 # 子路径部署时的 URL 前缀，留空 = 根路径部署（默认）。
 #
 # 反向代理把 `/workbuddy-manager/...` 剥掉前缀再转发给本服务，所以路由本身不需要

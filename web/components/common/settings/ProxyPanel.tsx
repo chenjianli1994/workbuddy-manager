@@ -22,6 +22,7 @@ import {notify} from '@/lib/toast';
 import type {ProxyProbe, ProxyRoute, ProxySettings, ProxyPool, RouteAccount} from '@/lib/types';
 import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
 import {EmptyState} from '@/components/common/layout/EmptyState';
+import {NodeScanPanel} from '@/components/common/settings/NodeScanPanel';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -77,6 +78,10 @@ export function ProxyPanel() {
   const [form, setForm] = useState({name: '', url: '', weight: '100', enabled: true});
   const [globalForm, setGlobalForm] = useState({http: '', update: '', enabled: true});
   const [query, setQuery] = useState('');
+  const [probingAll, setProbingAll] = useState(false);
+  // 可用性筛选：线路是活的会漂移（节点下线 / 前置隧道断开），
+  // 所以「只看可用的」是日常操作，不留着把失联的那条也列出来。
+  const [availFilter, setAvailFilter] = useState<'all' | 'ok' | 'fail'>('all');
   const [intervalText, setIntervalText] = useState<string | null>(null);
   const [bindOpen, setBindOpen] = useState(false);
   const [bindLoading, setBindLoading] = useState(false);
@@ -157,6 +162,31 @@ export function ProxyPanel() {
       notify.err(errText(e));
     } finally {
       setTesting(null);
+    }
+  }
+
+  async function probeAll() {
+    setProbingAll(true);
+    try {
+      const result = await proxyApi.probeAll();
+      setProbes((prev) => ({...prev, ...result.results}));
+      if (result.fail_count === 0) {
+        notify.ok(t('settings.proxyProbeAllOk', {count: String(result.ok_count)}));
+      } else {
+        notify.warn(
+          t('settings.proxyProbeAllPartial',
+            {ok: String(result.ok_count), fail: String(result.fail_count)}),
+          result.fail_names.join('、'),
+        );
+        // 有失联的就直接切到「失联」这一档：批量检测的目的就是找问题线路，
+        // 检测完还停在「全部」等于让用户自己再去翻一遍。
+        setAvailFilter('fail');
+      }
+      await load();
+    } catch (e) {
+      notify.err(errText(e));
+    } finally {
+      setProbingAll(false);
     }
   }
 
@@ -285,12 +315,27 @@ export function ProxyPanel() {
     );
   }
 
+  // 本地刚测出来的结果优先于服务端记录：批量检测完不必等 reload 就把列表刷掉
+  const probeOf = (r: ProxyRoute) => probes[r.name] ?? r.probe;
+  const probedCount = routes.filter((r) => Boolean(probeOf(r))).length;
+  const okCount = routes.filter((r) => probeOf(r)?.ok).length;
+  const failCount = probedCount - okCount;
+
   const shown = routes.filter((r) => {
     const needle = query.trim().toLowerCase();
-    return !needle || r.name.toLowerCase().includes(needle)
+    const hit = !needle || r.name.toLowerCase().includes(needle)
       || r.masked.toLowerCase().includes(needle)
       || (r.bound_names || []).some((n) => n.toLowerCase().includes(needle));
+    if (!hit) return false;
+    if (availFilter === 'all') return true;
+    const probe = probeOf(r);
+    if (availFilter === 'ok') return Boolean(probe?.ok);
+    return Boolean(probe) && !probe.ok;
   });
+  // 「可用 0 条」和「搜索无匹配」是两件事：前者要去点检测或换线路，
+  // 后者只是清一下输入框——用同一句文案会把人往错的方向支。
+  const availEmpty = availFilter !== 'all' && routes.length > 0
+    && (availFilter === 'ok' ? okCount === 0 : failCount === 0);
   // 显式映射（不是拼驼峰）：`round_robin` → Round_robin 会拼出一个不存在的
   // 键名，界面上直接显示 `settings.proxyStrategyRound_robin`（两种策略中招）。
   const STRATEGY_KEY: Record<string, string> = {
@@ -300,6 +345,13 @@ export function ProxyPanel() {
     least_connections: 'settings.proxyStrategyLeastConnections',
   };
   const strategyKey = (s: string) => STRATEGY_KEY[s] ?? s;
+  // 静态映射而不是 `t(\`...${key}\`)`：拼出来的键名不会被字典校验拦住，
+  // 缺翻译时界面直接露 `settings.proxyFilterOk` 这种原串。
+  const AVAIL_TABS: {key: 'all' | 'ok' | 'fail'; label: string}[] = [
+    {key: 'all', label: t('settings.proxyFilterAll')},
+    {key: 'ok', label: t('settings.proxyFilterOk')},
+    {key: 'fail', label: t('settings.proxyFilterFail')},
+  ];
   const sourceKey = settings?.source === 'off' ? 'settings.proxyGlobalSourceOff'
     : settings?.source === 'panel' ? 'settings.proxyGlobalSourcePanel'
       : settings?.source === 'env' ? 'settings.proxyGlobalSourceEnv'
@@ -307,10 +359,26 @@ export function ProxyPanel() {
 
   return (
     <div className="space-y-4">
+      {/* ── 节点探测（订阅/节点库 → 探测 → 一键转线路）── */}
+      <NodeScanPanel />
+
       {/* ── 池配置 + 线路表 ── */}
       <div className="rounded-[20px] bg-muted p-4">
         <div className="mb-3 flex flex-wrap items-center gap-3">
           <span className="text-sm font-medium">{t('settings.proxyRoutesTitle')}</span>
+          {probedCount > 0 && (
+            <span className="flex items-center gap-1">
+              <Badge variant="secondary" className="rounded-full px-2 py-0 text-[10px] font-normal">
+                {t('settings.proxyFilterOk')} {okCount}
+              </Badge>
+              {failCount > 0 && (
+                <Badge variant="outline"
+                       className="rounded-full border-destructive/40 px-2 py-0 text-[10px] font-normal text-destructive">
+                  {t('settings.proxyFilterFail')} {failCount}
+                </Badge>
+              )}
+            </span>
+          )}
           {pool && (
             <>
               <Switch checked={pool.enabled}
@@ -352,6 +420,26 @@ export function ProxyPanel() {
             </>
           )}
           <div className="ml-auto flex flex-wrap items-center gap-2">
+            <div className="flex items-center rounded-full bg-background p-0.5 text-[11px]">
+              {AVAIL_TABS.map((tab) => (
+                <button key={tab.key} type="button"
+                        onClick={() => setAvailFilter(tab.key)}
+                        className={`rounded-full px-2.5 py-1 transition ${availFilter === tab.key
+                          ? 'bg-foreground text-background'
+                          : 'text-muted-foreground hover:text-foreground'}`}>
+                  {tab.label}
+                  {tab.key === 'fail' && failCount > 0 ? ` ${failCount}` : ''}
+                </button>
+              ))}
+            </div>
+            <Button variant="outline" size="sm" className="h-8 rounded-full"
+                    disabled={probingAll || routes.length === 0}
+                    onClick={() => void probeAll()}>
+              {probingAll
+                ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                : <Activity className="mr-1.5 h-3.5 w-3.5" />}
+              {t('settings.proxyProbeAll')}
+            </Button>
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input className="h-8 w-40 rounded-full bg-background pl-8 text-xs"
@@ -386,6 +474,20 @@ export function ProxyPanel() {
           routes.length === 0 ? (
             <EmptyState icon={Globe} title={t('settings.proxyEmpty')}
                         description={t('settings.proxyEmptyDesc')} />
+          ) : availEmpty ? (
+            // 「可用 0 条」「没有失联」和「搜索无匹配」是三件事：第一件要去点
+            // 检测或换线路，最后一件只是清一下输入框。用同一句文案会把人往
+            // 错的方向支，所以这里单独一档。
+            <EmptyState icon={Search}
+                        title={t(availFilter === 'ok'
+                          ? 'settings.proxyFilterOkEmpty'
+                          : 'settings.proxyFilterFailEmpty')}
+                        description={t('settings.proxyFilterEmptyDesc')}>
+              <Button variant="outline" size="sm" className="rounded-full"
+                      onClick={() => setAvailFilter('all')}>
+                {t('settings.proxyFilterAll')}
+              </Button>
+            </EmptyState>
           ) : (
             // 有线路但被搜索过滤光了：不能沿用「还没有配置任何线路」，
             // 否则用户会以为线路被删了。
@@ -403,7 +505,7 @@ export function ProxyPanel() {
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-20 text-xs">{t('settings.proxyWeight')}</TableHead>
-                  <TableHead className="w-24 text-xs">{t('settings.proxyColStatus')}</TableHead>
+                  <TableHead className="w-48 text-xs">{t('settings.proxyColStatus')}</TableHead>
                   <TableHead className="text-xs">{t('settings.proxyUrl')}</TableHead>
                   <TableHead className="w-56 text-xs">{t('settings.proxyBound')}</TableHead>
                   <TableHead className="w-28 pr-4 text-right text-xs">
@@ -414,7 +516,9 @@ export function ProxyPanel() {
               <TableBody>
                 {shown.map((route) => {
                   const result = probes[route.name] || (route.probe
-                    ? {ok: route.probe.ok, ms: route.probe.ms, error: route.probe.error} : undefined);
+                    ? {ok: route.probe.ok, ms: route.probe.ms,
+                       exit_ip: route.probe.exit_ip, exit_info: route.probe.exit_info,
+                       error: route.probe.error} : undefined);
                   return (
                     <TableRow key={route.name}>
                       <TableCell className="text-xs tabular-nums text-muted-foreground">
@@ -426,13 +530,24 @@ export function ProxyPanel() {
                             <Loader2 className="h-3 w-3 animate-spin" />{t('settings.proxyTesting')}
                           </span>
                         ) : result ? (
-                          <span className={result.ok
-                            ? 'flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400'
-                            : 'flex items-center gap-1.5 text-red-600 dark:text-red-400'}
-                                title={result.error || ''}>
-                            <span className={`h-1.5 w-1.5 rounded-full ${result.ok
-                              ? 'bg-emerald-500' : 'bg-red-500'}`} />
-                            {result.ok ? `${result.ms} ms` : t('settings.proxyTestFail')}
+                          <span className="flex flex-col gap-0.5">
+                            <span className={result.ok
+                              ? 'flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400'
+                              : 'flex items-center gap-1.5 text-red-600 dark:text-red-400'}
+                                  title={result.error || ''}>
+                              <span className={`h-1.5 w-1.5 rounded-full ${result.ok
+                                ? 'bg-emerald-500' : 'bg-red-500'}`} />
+                              {result.ok ? `${result.ms} ms` : t('settings.proxyTestFail')}
+                            </span>
+                            {result.ok && result.exit_ip && (
+                              <span className="pl-3 font-mono text-[10px] leading-tight text-muted-foreground"
+                                    title={result.exit_info || result.exit_ip}>
+                                {result.exit_ip}
+                                {result.exit_info ? (
+                                  <span className="block truncate">{result.exit_info}</span>
+                                ) : null}
+                              </span>
+                            )}
                           </span>
                         ) : (
                           <span className="flex items-center gap-1.5 text-muted-foreground">

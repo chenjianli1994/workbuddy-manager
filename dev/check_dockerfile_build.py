@@ -57,7 +57,12 @@ def run_case(label: str, setup, shell: str) -> tuple[int, str]:
         s = (shell.replace('/src', _posix(tmp / 'src'))
                   .replace('/dist', _posix(tmp / 'dist'))
                   .replace('/build', _posix(tmp / 'build')))
+        # 显式按 UTF-8 解码：脚本里的提示语是中文，bash 输出的是 UTF-8 字节，
+        # 而 `text=True` 会按**系统 locale**（中文 Windows 上是 GBK）解码 ——
+        # 那会在 reader 线程里抛 UnicodeDecodeError，stdout 直接变成 None，
+        # 报出来的错跟「Dockerfile 分支判定不对」毫无关系。
         r = subprocess.run(['bash', '-c', s], capture_output=True, text=True,
+                           encoding='utf-8', errors='replace',
                            env={**os.environ, 'NPM_REGISTRY': ''})
         return r.returncode, (r.stdout + r.stderr)
     finally:

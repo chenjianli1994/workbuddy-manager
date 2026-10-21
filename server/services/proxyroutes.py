@@ -537,6 +537,9 @@ def record_probe(name: str, result: dict) -> None:
         table[name] = {'ok': bool(result.get('ok')), 'ms': int(result.get('ms') or 0),
                        'at': int(time.time()),
                        'exit_ip': str(result.get('exit_ip') or ''),
+                       # 归属地也存下来：列表刷新后仍然能直接看到「出口落在哪个国家/城市」，
+                       # 不必为了确认这件事反复点「测试」。
+                       'exit_info': str(result.get('exit_info') or '')[:120],
                        'error': str(result.get('error') or '')[:200]}
         if len(table) > 500:
             keep = sorted(table.items(), key=lambda kv: int(kv[1].get('at') or 0),

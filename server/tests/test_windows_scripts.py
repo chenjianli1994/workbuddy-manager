@@ -35,20 +35,26 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 _ROOT = Path(__file__).resolve().parents[2]
 
+# 运行期产物目录：这些脚本是程序自己写出来的（隧道启动脚本、watchdog 等），
+# 不进版本库、不随发布包走，跟「随包发布的 .cmd 必须纯 ASCII + CRLF」这条
+# 约束无关。写它们的代码自己负责换行与编码，用扫描源码的规则去卡它只会误报。
+_RUNTIME_DIRS = {'node_modules', '.git', '.next', '.tools', '.runtime', 'dist',
+                 '.venv', 'data'}
+
+
+def _is_source_script(path: Path) -> bool:
+    return not (set(path.parts) & _RUNTIME_DIRS)
+
 
 def _batch_files() -> list[Path]:
     """仓库里所有面向用户的批处理脚本（跳过 node_modules 与 .git）。"""
     found: list[Path] = []
     for p in _ROOT.rglob('*.cmd'):
-        parts = set(p.parts)
-        if 'node_modules' in parts or '.git' in parts:
-            continue
-        found.append(p)
+        if _is_source_script(p):
+            found.append(p)
     for p in _ROOT.rglob('*.bat'):
-        parts = set(p.parts)
-        if 'node_modules' in parts or '.git' in parts:
-            continue
-        found.append(p)
+        if _is_source_script(p):
+            found.append(p)
     return sorted(found)
 
 
@@ -138,8 +144,7 @@ class GitAttributesTest(unittest.TestCase):
         """
         offenders = []
         for path in _ROOT.rglob('*.ps1'):
-            parts = set(path.parts)
-            if parts & {'.git', 'node_modules', '.next', '.tools', '.runtime', 'dist', '.venv'}:
+            if not _is_source_script(path):
                 continue
             if not path.read_bytes().startswith(bytes([0xEF, 0xBB, 0xBF])):
                 offenders.append(str(path.relative_to(_ROOT)))
