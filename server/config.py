@@ -430,16 +430,44 @@ def _render_for(auth: dict, url: str) -> str:
         if SESSION_PLACEHOLDER in url else url
 
 
+def account_realm_is_cn(auth: dict) -> bool | None:
+    """这个账号是不是国内版：True / False / **None = 拿不到 realm 与 domain**。
+
+    只用来做「国内版固定直连」的判定。返回 None 的调用必须保持原语义 ——
+    `{'proxy': name}` 这类**只用来校验线路名**的字典没有 realm（见 accounts.py
+    的保存/导入路径），把它们当成国内版会让线路名校验被悄悄跳过。
+    """
+    if not isinstance(auth, dict):
+        return None
+    realm = str(auth.get('realm') or '').strip().lower()
+    if realm:
+        return realm != 'global'
+    domain = str(auth.get('domain') or '').strip().lower()
+    if domain:
+        return not (domain == 'workbuddy.ai' or domain.endswith('.workbuddy.ai'))
+    return None
+
+
 def resolve_account_proxy(auth: dict) -> str | None:
     """这个账号这次该走哪条线路。顺序（与参考项目的语义一致）：
 
+      0. **国内版账号固定直连**（2026-10-23 起，见下）。
       1. **账号绑定的线路**（「指定代理」）—— 存在就必须可用：线路被删或地址非法时
          抛错，而不是悄悄换出口（出口被换掉在风控里是特征变化）；
          绑定的线路被**停用**同样报错，让用户明确知道「这条线暂停了」。
       2. **代理池**（开启且有启用中的线路）→ 按策略挑一条（间隔内粘住）。
       3. **全局上游代理**（开启且配了地址）。
       4. 直连。
+
+    为什么国内版要固定直连：cn 号到 `copilot.tencent.com` 直连实测 ~120ms，绕出口
+    线路只会多一层故障面 —— 2026-10-23 实测 8 条线路里 jp3 TLS 握手超时、jp4 的
+    SOCKS 直接回 reply=1、jp1/jp6 握手 7~14s，而签到/刷新的 connect 超时只有 5s
+    （`tencent.py`），于是「一键签到」「刷新 token」成片失败，日志全是
+    ConnectTimeout / General SOCKS server failure。国际版没有这个余地：本机直连
+    `www.workbuddy.ai` 的 TLS 握手就是超时的，必须走绑定线路。
     """
+    if account_realm_is_cn(auth) is True:
+        return None
     bound = str(auth.get('proxy') or '').strip()
     if bound:
         # 走公开访问器（而不是自己重读文件）：既有调用点/测试按这两个函数打桩，

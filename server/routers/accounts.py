@@ -208,6 +208,11 @@ async def upload_accounts(
             for entry in _uploaded_entries(raw):
                 try:
                     account = _uploaded_account(entry, name)
+                    if config.account_realm_is_cn(account) is True:
+                        # 国内版账号固定直连（见 config.resolve_account_proxy）：
+                        # 旧导出包里带的线路一律忽略，免得导入后又留下「绑了线路但
+                        # 解析层不采信」的怪状态。
+                        account['proxy'] = ''
                     if account['proxy']:
                         try:
                             config.account_proxy({'proxy': account['proxy']})
@@ -413,9 +418,25 @@ async def account_set_proxy(
         raise HTTPException(status_code=400, detail='proxy 必须是线路名或空字符串')
     name = name.strip()
     group = _group(upstream_id)
+    auth_dir = _require_dir(group)
+    if name:
+        # 国内版账号固定直连（见 config.resolve_account_proxy 的说明）：直连腾讯
+        # 只要 ~120ms，绕出口线路只会引入 jp3/jp4 这类坏线路的故障面。这里显式拒绝，
+        # 免得写了也被解析层忽略、留下「看起来绑上了其实没生效」的假象。
+        try:
+            raw = wb2api.read_account_file(filename, auth_dir)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail='账号文件不存在') from exc
+        realm = str(((raw.get('auth') or {}).get('realm')) or raw.get('realm') or '')
+        domain = str(((raw.get('auth') or {}).get('domain')) or raw.get('domain') or '')
+        if config.account_realm_is_cn({'realm': realm, 'domain': domain}) is not False:
+            raise HTTPException(
+                status_code=400,
+                detail='国内版账号固定直连，不再支持绑定出口线路（国际版账号不受影响）',
+            )
     try:
         config.account_proxy({'proxy': name})
-        result = wb2api.set_account_proxy(filename, name, _require_dir(group))
+        result = wb2api.set_account_proxy(filename, name, auth_dir)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except FileNotFoundError as exc:
