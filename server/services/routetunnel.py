@@ -35,6 +35,8 @@ ROUTES_DIR = config.ROOT / 'data' / 'proxy-routes'
 ROUTES_CONFIG = ROUTES_DIR / 'singbox-routes.json'
 # 节点 id → 线路名 的映射：幂等靠它（重复 apply 同一批节点不产生新条目）
 NODE_ROUTES = ROUTES_DIR / 'node-routes.json'
+# 线路名 → {port, remark, ip}：落地时的长期证据（节点 id 会随订阅刷新而变，备注与出口 IP 不会）
+VERIFY = ROUTES_DIR / 'verify.json'
 TUNNEL_LOG = ROUTES_DIR / 'tunnel.log'
 
 # 区域 → 端口段（21001~21059，探测段从 21060 起，两者不重叠）
@@ -223,11 +225,13 @@ def _add_route(cfg: dict, name: str, port: int, outbound: dict) -> None:
 
 
 def upsert_routes(items: list[dict]) -> list[dict]:
-    """把一批节点合并进常驻配置，返回 `[{name, port}]`。
+    """把一批节点合并进常驻配置，返回 `[{id, name, port}]`。
 
-    items 每条是 `{id, region, outbound, remark}`。**幂等**：同 id 再来一次复用
-    已有的名字与端口（映射存在 `node-routes.json`），条目数不变。只动涉及条目，
-    其它线路、`front` 出站与 `final` 原样保留。
+    items 每条是 `{id, region, outbound, remark}`，另可带 `name` 指定**落进哪条线路**
+    （「绑定已有线路」走这条：名字与端口沿用槽位现有的，账号绑定关系不受影响）。
+
+    **幂等**：同 id 再来一次复用已有的名字与端口（映射存在 `node-routes.json`），
+    条目数不变。只动涉及条目，其它线路、`front` 出站与 `final` 原样保留。
     """
     cfg = load_config()
     mapping = load_node_routes()
@@ -242,18 +246,34 @@ def upsert_routes(items: list[dict]) -> list[dict]:
         if not node_id or not isinstance(outbound, dict) or region not in PORT_RANGES:
             # 认不出的条目直接跳过：没有端口段就不猜，宁可不落地也不写半条线路
             continue
-        name = mapping.get(node_id) or ''
-        port = _route_port(cfg, name) if name else None
-        if not name or port is None or name in taken_names:
-            # 新节点（或映射里的名字已经不在配置里）：按区域重新分配
-            name = pick_name(region, cfg, taken_names)
-            port = pick_port(region, cfg, taken_ports)
+        forced = str(item.get('name') or '')
+        if forced and not proxyroutes.NAME_RE.match(forced):
+            raise ValueError(f'线路名不合法：{forced}')
+        if forced and forced in taken_names:
+            continue                 # 同一批里把两个节点绑到同一条线路：只认第一个
+        if forced:
+            # 绑定模式：名字照抄槽位，端口沿用它的；槽位不在配置里就按区域补一个
+            name = forced
+            port = _route_port(cfg, name)
+            if port is None:
+                port = pick_port(region, cfg, taken_ports)
+        else:
+            name = mapping.get(node_id) or ''
+            port = _route_port(cfg, name) if name else None
+            if not name or port is None or name in taken_names:
+                # 新节点（或映射里的名字已经不在配置里）：按区域重新分配
+                name = pick_name(region, cfg, taken_names)
+                port = pick_port(region, cfg, taken_ports)
         _drop_route(cfg, name)
         _add_route(cfg, name, port, outbound)
         taken_names.add(name)
         taken_ports.add(port)
         mapping[node_id] = name
-        result.append({'name': name, 'port': int(port)})
+        if forced:
+            # 这条槽位换了节点：把旧节点留下的映射清掉，否则对账表里会同时指向两条
+            for old_id in [k for k, v in mapping.items() if v == name and k != node_id]:
+                mapping.pop(old_id, None)
+        result.append({'id': node_id, 'name': name, 'port': int(port)})
 
     if result:
         save_config(cfg)
@@ -431,3 +451,34 @@ async def verify_routes(routes: list[dict], timeout: float = 8.0) -> list[dict]:
         item['ms'] = int(probe.get('ms') or 0)
         out.append(item)
     return out
+
+
+def record_verify(routes: list[dict]) -> None:
+    """把落地结果记进 `verify.json`：线路名 → 端口 / 节点备注 / 出口 IP。
+
+    这份文件是「这条线路当初是按哪个节点建的」的长期证据 —— 节点源下次刷新后 id 会变
+    （备注或 path 改了就算新节点），但备注和出口 IP 还在，面板据此仍能把线路和节点对上。
+    只覆盖传进来的这几条，其它线路原样保留。
+    """
+    verify: dict = {}
+    try:
+        raw = json.loads(VERIFY.read_text(encoding='utf-8'))
+        if isinstance(raw, dict):
+            verify = raw
+    except (OSError, ValueError):       # 首次落地或手改坏了：从空表开始，别把整批卡住
+        verify = {}
+    now = int(time.time())
+    for route in routes or []:
+        name = str(route.get('name') or '')
+        if not name:
+            continue
+        verify[name] = {
+            'port': int(route.get('port') or 0),
+            'remark': str(route.get('remark') or ''),
+            'ip': str(route.get('exit_ip') or ''),
+            'ok': bool(route.get('ok')),
+            'ms': int(route.get('ms') or 0),
+            'at': now,
+        }
+    VERIFY.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write_json(VERIFY, verify)

@@ -732,6 +732,11 @@ export const nodeApi = {
     assign?: {count: number; include_bound: boolean};
     verify?: boolean;
   }) => post<NodeApplyResult>('/api/nodes/apply', body),
+  /** 把节点装进指定的已有线路槽位（jp1…）：名字与端口不变，账号绑定不用改 */
+  bind: (body: {
+    items: {id: string; name: string}[];
+    verify?: boolean;
+  }) => post<NodeApplyResult>('/api/nodes/bind', body),
   restartTunnel: () =>
     post<{restarted: boolean; listening: number[]; missing: number[]}>(
       '/api/nodes/tunnel/restart', {}),

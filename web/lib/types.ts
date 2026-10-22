@@ -1590,12 +1590,25 @@ export interface NodeItem {
   reason: string;
 }
 
+/** 已有线路 ↔ 节点 的对应证据（面板用它标出「这条节点现在就是哪条线路」） */
+export interface NodeRouteLink {
+  name: string;
+  port: number;
+  /** 上次「一键转线路」写下的节点 id；老线路（手工建的）为空 */
+  node_id: string;
+  /** verify.json 里记下的节点备注（老线路靠它字面比对） */
+  remark: string;
+  exit_ip: string;
+}
+
 /** POST /api/nodes/list */
 export interface NodeList {
   nodes: NodeItem[];
   /** total / JP / SG / HK / other，其余区域按需追加 */
   counts: {total: number; other: number} & Record<string, number>;
   problems: string[];
+  /** 已有线路清单（含端口 / 备注 / 出口 IP），界面据此和节点列表对账 */
+  routes?: NodeRouteLink[];
 }
 
 /** 单条探测结果 */

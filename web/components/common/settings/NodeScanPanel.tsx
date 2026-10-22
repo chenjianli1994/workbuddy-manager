@@ -9,6 +9,7 @@ import {
   Play,
   RefreshCw,
   Route,
+  Search,
   Square,
 } from 'lucide-react';
 import {errText, nodeApi, proxyApi} from '@/lib/api';
@@ -20,6 +21,7 @@ import {useHeartbeat} from '@/lib/use-heartbeat';
 import {notify} from '@/lib/toast';
 import type {
   NodeItem,
+  NodeRouteLink,
   NodeScanJob,
   NodeScanResult,
   NodeSource,
@@ -69,6 +71,81 @@ const regionRank = (region: string): number => {
   const i = (REGION_ORDER as readonly string[]).indexOf(region);
   return i < 0 ? REGION_ORDER.length : i;
 };
+
+/** 一条节点与某条已有线路的对应关系：`via` 说明凭什么认出来的，`others` 是同出口的其它线路 */
+type RouteMatch = {name: string; via: 'apply' | 'remark' | 'ip'; others: string[]};
+
+/**
+ * 「把这个节点装进哪条已有线路」的确认框。
+ *
+ * 与「一键转线路」方向相反：那边按区域取下一个空号（jp5、jp6…）新建线路，这边
+ * 是把**已有槽位**的出口换掉 —— 名字和端口不动，所以那批已经绑在 jp1~jp6 上的
+ * 账号一个都不用改。换的是所有账号实际走的出口，因此必须过一次确认框。
+ */
+function BindDialog({
+  node,
+  routes,
+  current,
+  onDone,
+}: {
+  node: NodeItem;
+  routes: NodeRouteLink[];
+  current: string;
+  onDone: () => void | Promise<void>;
+}) {
+  const {t} = useI18n();
+  const [name, setName] = useState(current || '');
+
+  return (
+    <ConfirmDialog
+      trigger={
+        <Button variant="outline" size="sm" className="h-6 rounded-full px-2 text-[10px]">
+          {t('nodes.bindOpen')}
+        </Button>
+      }
+      title={t('nodes.bindTitle')}
+      description={t('nodes.bindDesc', {remark: node.remark})}
+      confirmText={t('nodes.bindRun')}
+      confirmDisabled={!name || name === current}
+      onConfirm={async () => {
+        const result = await nodeApi.bind({items: [{id: node.id, name}], verify: true});
+        const route = (result.routes || [])[0];
+        if (route && route.ok === false) {
+          // 装进去了但出口没通：如实说清，别让人以为线路已经能用了
+          notify.err(t('nodes.bindUnreachable', {name: route.name}));
+        } else {
+          notify.ok(t('nodes.bindDone', {name: route?.name || name}));
+        }
+        (result.skipped || []).forEach((item) => notify.err(item));
+        await onDone();
+      }}
+      content={
+        <div className="space-y-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-medium">{t('nodes.bindTarget')}</span>
+            <Select value={name} onValueChange={setName}>
+              <SelectTrigger className="h-7 w-40 bg-background text-[11px]"
+                             aria-label={t('nodes.bindTarget')}>
+                <SelectValue placeholder={t('nodes.bindPick')} />
+              </SelectTrigger>
+              <SelectContent>
+                {routes.map((route) => (
+                  <SelectItem key={route.name} value={route.name} className="text-[11px]">
+                    <span className="font-mono">{route.name}</span>
+                    <span className="ml-1.5 text-muted-foreground">:{route.port}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <p className="text-[11px] leading-4 text-muted-foreground">
+            <RichText text={t('nodes.bindNote')} />
+          </p>
+        </div>
+      }
+    />
+  );
+}
 
 /**
  * 按区域顺序给一批节点推算线路名与端口（预览用）。
@@ -124,14 +201,23 @@ export function NodeScanPanel() {
   const [dbPath, setDbPath] = useState('');
   const [regions, setRegions] = useState<Region[]>([...REGION_ORDER]);
   const [nodes, setNodes] = useState<NodeItem[]>([]);
+  /** 已有线路清单（端口 / 备注 / 出口 IP），与节点列表同一次请求取回 */
+  const [routes, setRoutes] = useState<NodeRouteLink[]>([]);
   const [counts, setCounts] = useState<Record<string, number> | null>(null);
   const [problems, setProblems] = useState<string[]>([]);
   const [job, setJob] = useState<NodeScanJob | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [regionFilter, setRegionFilter] = useState('scan');
+  /** 状态筛选：全部 / 只看测通 / 只看失败 / 只看未测（一次只选一个，按钮组） */
+  const [statusFilter, setStatusFilter] = useState<'all' | 'ok' | 'fail' | 'idle'>('all');
+  /** 关键词：备注、服务器、来源、协议、出口 IP、归属地，任一命中即可 */
+  const [keyword, setKeyword] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [previewNames, setPreviewNames] = useState<string[] | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  /** 「一键转线路」时顺带把账号绑到新线路上：0 = 只建线路不绑号 */
+  const [assignCount, setAssignCount] = useState(0);
+  const [assignBound, setAssignBound] = useState(false);
 
   const jobRef = useRef<NodeScanJob | null>(null);
   const pollBusy = useRef(false);
@@ -167,6 +253,7 @@ export function NodeScanPanel() {
     try {
       const data = await nodeApi.list(refresh);
       setNodes(data.nodes || []);
+      setRoutes(data.routes || []);
       setCounts(data.counts || null);
       setProblems(data.problems || []);
       if (refresh) {
@@ -235,6 +322,12 @@ export function NodeScanPanel() {
   }, []);
 
   async function saveSources() {
+    // 列表还没同步回来时不许提交：空/残缺的 subs 会把已存的订阅覆盖掉。
+    if (!subs.length) {
+      notify.err(t('nodes.subsNotReady'));
+      void loadSources();
+      return;
+    }
     setBusy('sources');
     try {
       applySources(await nodeApi.saveSources({
@@ -246,6 +339,51 @@ export function NodeScanPanel() {
     } finally {
       setBusy(null);
     }
+  }
+
+  /**
+   * 拨「启用」开关 = **立刻生效**，不再等用户去点保存。
+   *
+   * 这个开关决定该源参不参与拉取（关掉的源一条都不拉，它的节点从列表里消失，
+   * 后端缓存出口也会立刻按 `source_name` 筛掉）。用户拨了开关却看不到任何变化、
+   * 必须再想起来点一次保存，是最容易被当成 bug 的交互。
+   */
+  async function toggleSource(source: NodeSource, enabled: boolean) {
+    const isDb = source.kind !== 'sub';
+    // 只用**已经同步过**的列表改开关：界面状态里没有这一条就说明 /sources 还没
+    // 回来（或上一次保存失败），这时候凭空拼一份列表提交，会把别的订阅整条丢掉、
+    // 地址写成空串 —— 后端现在会 400 拦下，这里也不该发。
+    if (!isDb && !subs.some((s) => s.name === source.name)) {
+      notify.err(t('nodes.subsNotReady'));
+      void loadSources();
+      return;
+    }
+    const nextSubs = isDb
+      ? subs
+      : subs.map((s) => (s.name === source.name ? {...s, enabled} : s));
+    const nextDb = isDb ? enabled : dbEnabled;
+    const prevSubs = subs;
+    const prevDb = dbEnabled;
+    // 关掉的那一路的来源名：本地先把它的节点从表里摘掉，不等接口返回
+    const offName = !enabled ? (isDb ? 'v2rayN' : source.name) : '';
+    setSubs(nextSubs);                       // 先动手，失败了再退回去
+    setDbEnabled(nextDb);
+    if (offName) setNodes((prev) => prev.filter((n) => n.source_name !== offName));
+    setBusy('sources');
+    try {
+      applySources(await nodeApi.saveSources({
+        subs: nextSubs, db_path: dbPath, db_enabled: nextDb, regions,
+      }));
+    } catch (e) {
+      setSubs(prevSubs);
+      setDbEnabled(prevDb);
+      notify.err(errText(e));
+    } finally {
+      setBusy(null);
+    }
+    // 收尾刷列表**放在 busy 之外**：这时的开关已经可以再点，
+    // 不会因为后台在重拉节点而让人以为「点了没反应」。
+    void loadNodes(false);
   }
 
   async function startScan() {
@@ -290,11 +428,16 @@ export function NodeScanPanel() {
   async function doApply() {
     const result = await nodeApi.apply({
       ids: selectedOk,
-      assign: {count: 0, include_bound: false},
+      // 顺带绑定：非 0 时后端会按「先挑没绑线路的、再按对称稳定排序」给每条新线路
+      // 分配这么多账号（proxyroutes.auto_assign），省掉再进一次绑定对话框。
+      assign: {count: assignCount, include_bound: assignBound},
       verify: true,
     });
     const names = (result.routes || []).map((r) => `${r.name} · ${r.port}`).join('、');
     notify.ok(t('nodes.applyDone', {count: String(result.written)}), names);
+    if (result.assigned > 0) {
+      notify.ok(t('nodes.applyAssigned', {count: String(result.assigned)}));
+    }
     if ((result.tunnel?.missing || []).length) {
       notify.warn(t('nodes.applyMissing', {list: result.tunnel.missing.join(', ')}));
     }
@@ -313,16 +456,82 @@ export function NodeScanPanel() {
     return map;
   }, [job]);
 
+  /**
+   * 节点 ↔ 已有线路 的对账表。
+   *
+   * 三条证据按可靠性依次尝试（后端 `/api/nodes/list` 的 `routes` 里都给了）：
+   *   ① `node_id`：上次「一键转线路」亲手记下的，最准；
+   *   ② `remark`：老线路（手工建的 jp1~sg1）建线时记过当时的节点备注，字面比对；
+   *   ③ 出口 IP：只在前两条落空、且这个 IP 在现有线路里**唯一**时才认 ——
+   *      不同订阅经常指向同一台机器，撞 IP 不等于同一个节点。
+   */
+  const routeIndex = useMemo(() => {
+    const byId = new Map<string, string>();
+    const byRemark = new Map<string, string>();
+    const ipHits = new Map<string, string[]>();
+    for (const link of routes || []) {
+      if (link.node_id) byId.set(link.node_id, link.name);
+      if (link.remark) byRemark.set(link.remark, link.name);
+      if (link.exit_ip) {
+        ipHits.set(link.exit_ip, [...(ipHits.get(link.exit_ip) || []), link.name]);
+      }
+    }
+    /** 同一条节点被多条线路用着（早先手工建的 jp1 与后来一键转的 jp5 常常同机） */
+    const siblings = (node: NodeItem, result: NodeScanResult | null, self: string): string[] => {
+      const names = new Set<string>();
+      (routes || []).forEach((link) => {
+        if (link.name === self) return;
+        const sameRemark = link.remark && link.remark === node.remark;
+        const sameIp = result?.ok && link.exit_ip && link.exit_ip === result.exit_ip;
+        if (sameRemark || sameIp) names.add(link.name);
+      });
+      return [...names].sort();
+    };
+    const find = (node: NodeItem, result: NodeScanResult | null): RouteMatch | null => {
+      const hit = byId.get(node.id);
+      if (hit) return {name: hit, via: 'apply', others: siblings(node, result, hit)};
+      const sameRemark = byRemark.get(node.remark);
+      if (sameRemark) {
+        return {name: sameRemark, via: 'remark', others: siblings(node, result, sameRemark)};
+      }
+      const ip = result?.ok ? (result.exit_ip || '') : '';
+      const names = ip ? ipHits.get(ip) : undefined;
+      if (names && names.length === 1) {
+        return {name: names[0], via: 'ip', others: siblings(node, result, names[0])};
+      }
+      return null;
+    };
+    return {find};
+  }, [routes]);
+
   const rows = useMemo(() => {
     const merged = (nodes || []).map((node) => ({node, result: resultById.get(node.id) || null}));
-    const filtered = merged.filter(({node}) => {
-      if (regionFilter === 'all') return true;
-      if (regionFilter === 'scan') return (regions as string[]).includes(node.region);
-      return node.region === regionFilter;
+    const needle = keyword.trim().toLowerCase();
+    const filtered = merged.filter(({node, result}) => {
+      // ① 区域
+      if (regionFilter === 'scan') {
+        if (!(regions as string[]).includes(node.region)) return false;
+      } else if (regionFilter !== 'all' && node.region !== regionFilter) {
+        return false;
+      }
+      // ② 状态：没结果的算「未测」，避免重扫后残留的旧结果被当成新版结论
+      if (statusFilter !== 'all') {
+        const state = result ? (result.ok ? 'ok' : 'fail') : 'idle';
+        if (state !== statusFilter) return false;
+      }
+      // ③ 关键词：一次覆盖备注 / 服务器 / 来源 / 协议 / 出口 IP / 归属地
+      if (needle) {
+        const hay = [
+          node.remark, node.server, node.source_name, node.protocol, node.region,
+          result?.exit_ip || '', result?.exit_info || '',
+        ].join(' ').toLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
     });
     return filtered.sort((a, b) => regionRank(a.node.region) - regionRank(b.node.region)
       || a.node.remark.localeCompare(b.node.remark));
-  }, [nodes, resultById, regionFilter, regions]);
+  }, [nodes, resultById, regionFilter, regions, statusFilter, keyword]);
 
   const okIds = useMemo(
     () => new Set((job?.results || []).filter((r) => r.ok).map((r) => r.id)),
@@ -333,6 +542,22 @@ export function NodeScanPanel() {
   const okRows = useMemo(
     () => rows.filter(({result}) => result?.ok).map(({node}) => node.id), [rows]);
   const allOkSelected = okRows.length > 0 && okRows.every((id) => selected.includes(id));
+
+  // 四个状态筛选按钮：标签在这里一次译好（键必须写成字面量，test_web_nodes_panel
+  // 的静态守卫靠 t('nodes.…') 的字面量反查「字典里有没有死键」）
+  const statusButtons = [
+    {value: 'all' as const, label: t('nodes.filterStatusAll')},
+    {value: 'ok' as const, label: t('nodes.filterStatusOk')},
+    {value: 'fail' as const, label: t('nodes.filterStatusFail')},
+    {value: 'idle' as const, label: t('nodes.filterStatusIdle')},
+  ];
+
+  // 「这条节点凭什么算成那条线路」的说明（悬停显示）
+  const viaLabels: Record<RouteMatch['via'], string> = {
+    apply: t('nodes.routeViaApply'),
+    remark: t('nodes.routeViaRemark'),
+    ip: t('nodes.routeViaIp'),
+  };
 
   // 预览与提交都用「按区域排好序的选中节点」：不受当前区域筛选影响
   const selectedNodes = useMemo(() => {
@@ -404,14 +629,11 @@ export function NodeScanPanel() {
             <span className="text-[11px] text-muted-foreground">{t('nodes.enabled')}</span>
             <Switch
               checked={isSub ? Boolean(current?.enabled) : dbEnabled}
+              aria-busy={busy === 'sources'}
               aria-label={t('nodes.enabled') + ' · ' + source.name}
-              onCheckedChange={(v) => {
-                if (isSub) {
-                  setSubs(subs.map((s, i) => (i === index ? {...s, enabled: v} : s)));
-                } else {
-                  setDbEnabled(v);
-                }
-              }} />
+              title={t('nodes.enabledHint')}
+              className={busy === 'sources' ? 'opacity-60' : undefined}
+              onCheckedChange={(v) => void toggleSource(source, v)} />
           </span>
         </div>
         {isSub ? (
@@ -608,6 +830,43 @@ export function NodeScanPanel() {
                   {t('nodes.selectedCount', {count: String(selectedOk.length)})}
                 </Badge>
               )}
+              <span className="ml-auto text-[11px] text-muted-foreground">
+                {t('nodes.shownCount', {
+                  shown: String(rows.length), total: String(nodes.length),
+                })}
+              </span>
+            </div>
+
+            {/* 筛选：状态按钮组 + 关键词 + 区域。三个条件同时生效（与集） */}
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <span className="flex flex-wrap items-center gap-1 rounded-full bg-background/60 p-0.5">
+                {statusButtons.map((option) => (
+                  <button key={option.value} type="button"
+                          onClick={() => setStatusFilter(option.value)}
+                          aria-pressed={statusFilter === option.value}
+                          className={'rounded-full px-2.5 py-1 text-[11px] transition-colors '
+                            + (statusFilter === option.value
+                              ? 'bg-foreground text-background'
+                              : 'text-muted-foreground hover:text-foreground')}>
+                    {option.label}
+                  </button>
+                ))}
+              </span>
+              <span className="relative">
+                <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input className="h-7 w-52 rounded-full bg-background pl-7 pr-14 text-[11px]"
+                       value={keyword}
+                       placeholder={t('nodes.searchPlaceholder')}
+                       aria-label={t('nodes.searchPlaceholder')}
+                       onChange={(e) => setKeyword(e.target.value)} />
+                {keyword ? (
+                  <button type="button" onClick={() => setKeyword('')}
+                          aria-label={t('nodes.searchClear')}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground hover:text-foreground">
+                    {t('nodes.searchClear')}
+                  </button>
+                ) : null}
+              </span>
               <span className="ml-auto flex flex-wrap items-center gap-2">
                 <Button variant="ghost" size="sm" className="h-7 rounded-full text-[11px]"
                         disabled={okRows.length === 0} onClick={toggleAllOk}>
@@ -660,12 +919,15 @@ export function NodeScanPanel() {
                       <TableHead className="w-16 text-right text-xs">{t('nodes.colMs')}</TableHead>
                       <TableHead className="w-32 text-xs">{t('nodes.colExitIp')}</TableHead>
                       <TableHead className="w-40 text-xs">{t('nodes.colLocation')}</TableHead>
+                      <TableHead className="w-24 text-xs">{t('nodes.colRoute')}</TableHead>
                       <TableHead className="text-xs">{t('nodes.colStatus')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {rows.map(({node, result}) => (
-                      <TableRow key={node.id}>
+                    {rows.map(({node, result}) => {
+                      const link = routeIndex.find(node, result);
+                      return (
+                        <TableRow key={node.id}>
                         <TableCell>
                           <input type="checkbox" className="h-3.5 w-3.5 accent-foreground"
                                  aria-label={t('nodes.selectRow', {name: node.remark})}
@@ -700,6 +962,27 @@ export function NodeScanPanel() {
                         <TableCell className="max-w-[12rem] truncate text-[11px] text-muted-foreground"
                                    title={result?.exit_info || ''}>
                           {result?.ok ? (result.exit_info || '—') : '—'}
+                        </TableCell>
+                        <TableCell className="text-[11px]">
+                          <div className="flex flex-col items-start gap-1">
+                            {link ? (
+                              <Badge variant="secondary" className="w-fit font-mono text-[10px] font-normal"
+                                     title={viaLabels[link.via]}>
+                                {link.name}
+                              </Badge>
+                            ) : (
+                              <span className="text-muted-foreground">{t('nodes.routeNone')}</span>
+                            )}
+                            {link?.others.length ? (
+                              <span className="text-[10px] leading-tight text-muted-foreground">
+                                {t('nodes.routeAlsoIp', {names: link.others.join('、')})}
+                              </span>
+                            ) : null}
+                            {routes.length > 0 && (
+                              <BindDialog node={node} routes={routes} current={link?.name || ''}
+                                          onDone={() => loadNodes(false)} />
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell className="text-[11px]">
                           {result ? (
@@ -738,7 +1021,8 @@ export function NodeScanPanel() {
                           )}
                         </TableCell>
                       </TableRow>
-                    ))}
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </div>
@@ -770,30 +1054,56 @@ export function NodeScanPanel() {
                 }}
                 onConfirm={doApply}
                 content={
-                  <div className="rounded-2xl bg-muted/40 px-3 py-2 text-xs">
-                    {previewLoading || previewNames === null ? (
-                      <span className="flex items-center gap-2 text-muted-foreground">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        {t('nodes.applyPreviewLoading')}
-                      </span>
-                    ) : previewPlan.length === 0 ? (
-                      <span className="text-muted-foreground">{t('nodes.applyPreviewEmpty')}</span>
-                    ) : (
-                      <>
-                        <div className="mb-1.5 text-[11px] text-muted-foreground">
-                          {t('nodes.applyPreview')}
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {previewPlan.map((plan) => (
-                            <Badge key={plan.name} variant="secondary"
-                                   className="font-mono text-[10px] font-normal"
-                                   title={plan.remark}>
-                              {t('nodes.applyPort', {name: plan.name, port: String(plan.port)})}
-                            </Badge>
-                          ))}
-                        </div>
-                      </>
-                    )}
+                  <div className="space-y-2 text-xs">
+                    <div className="rounded-2xl bg-muted/40 px-3 py-2 text-xs">
+                      {previewLoading || previewNames === null ? (
+                        <span className="flex items-center gap-2 text-muted-foreground">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          {t('nodes.applyPreviewLoading')}
+                        </span>
+                      ) : previewPlan.length === 0 ? (
+                        <span className="text-muted-foreground">{t('nodes.applyPreviewEmpty')}</span>
+                      ) : (
+                        <>
+                          <div className="mb-1.5 text-[11px] text-muted-foreground">
+                            {t('nodes.applyPreview')}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {previewPlan.map((plan) => (
+                              <Badge key={plan.name} variant="secondary"
+                                     className="font-mono text-[10px] font-normal"
+                                     title={plan.remark}>
+                                {t('nodes.applyPort', {name: plan.name, port: String(plan.port)})}
+                              </Badge>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    {/* 顺带绑号：不填就只建线路，之后再去「绑定账号」里手选 */}
+                    <div className="rounded-2xl bg-muted/40 px-3 py-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-medium">{t('nodes.assignCount')}</span>
+                        <Input className="h-7 w-16 bg-background text-center text-[11px]"
+                               type="number" min={0} max={200}
+                               value={String(assignCount)}
+                               aria-label={t('nodes.assignCount')}
+                               onChange={(e) => {
+                                 const n = Number.parseInt(e.target.value || '0', 10);
+                                 setAssignCount(Number.isFinite(n) ? Math.max(0, Math.min(200, n)) : 0);
+                               }} />
+                        <label className="flex cursor-pointer items-center gap-1.5 text-[11px]">
+                          <input type="checkbox" className="h-3.5 w-3.5 accent-foreground"
+                                 checked={assignBound}
+                                 onChange={() => setAssignBound(!assignBound)} />
+                          {t('nodes.assignIncludeBound')}
+                        </label>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
+                        {t('nodes.assignCountHint')}
+                      </p>
+                    </div>
                   </div>
                 }
                 trigger={

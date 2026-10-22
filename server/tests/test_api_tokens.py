@@ -305,6 +305,9 @@ class WriteEndpointScopeMatrixTest(unittest.TestCase):
         'POST /api/nodes/scan',
         'POST /api/nodes/scan/cancel',
         'POST /api/nodes/apply',
+        # 把某个槽位（jp1…）的出口换成另一个节点：改的是所有绑在这条线路上的账号
+        # 实际走的出口，token 泄露者能借此把流量导去自己的机器，必须仅会话。
+        'POST /api/nodes/bind',
         'POST /api/nodes/tunnel/restart',
         # Upstash 连通性测试：会拿**已保存的 Token** 向外部发请求（审计 2026-10-18），
         # 泄露的 token 不该能借它探测 / 外带凭据。

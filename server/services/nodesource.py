@@ -70,6 +70,10 @@ CREDENTIAL_SEGMENT_RE = re.compile(r'[A-Za-z0-9_-]{16,}')
 SETTINGS_KEY = 'node_scan'
 # 节点表缓存的有效期（秒）。5 分钟足够点开面板不用等，又不至于拿半天前的旧表去探测。
 CACHE_TTL = 300
+# 某个源上一次失败后，这段时间内不再去打它（秒）。机场前面挂着 Cloudflare，
+# 被限流时回 `429 / error code: 1015 / Retry-After: 5`：连着点刷新只会把窗口拖长。
+# 60 秒足够让 1015 过去，用户再点一次「刷新列表」就能拿回全部节点。
+RETRY_COOLDOWN = 60
 # 订阅站的返回内容按 UA 变（有的给 clash yaml、有的给明文）。用 v2rayN 的 UA
 # 拿到的就是**标准 base64 列表**——这正是解析器认的形态，别换成浏览器 UA。
 SUB_USER_AGENT = 'v2rayN/7.4'
@@ -248,6 +252,15 @@ def _defaults() -> dict:
         'singbox_exe': '',
         'concurrency': 1,
         'timeout': 8,
+        # 源名 → 上次拉取时间 / 上次失败原因。放在设置里（而不是另开文件）：
+        # 面板的源卡片和「订阅地址」是同一张卡片的两个字段，分开存早晚会不一致。
+        # **必须列在这里**：`settings()` 只认 `_defaults()` 里有的键，漏了就会被过滤掉，
+        # 界面上的「上次拉取」永远是「从未拉取」。
+        'fetched_at': {},
+        'errors': {},
+        # 源名 → 上次拉到的条数。落库（而不是从节点缓存里数）是因为缓存可能压根
+        # 没写：有源失败时我们故意不写缓存，卡片上的条数不能因此变成 0。
+        'counts': {},
     }
 
 
@@ -319,7 +332,30 @@ def settings() -> dict:
     # 可用的节点挤成超时（`/api/proxy-routes/probe-all` 的注释里踩过这个坑）。
     out['concurrency'] = _clamp_int(out.get('concurrency'), 1, 4, 1)
     out['timeout'] = _clamp_int(out.get('timeout'), 1, 60, 8)
+    # 源名 → 上次拉取时间 / 失败原因：手改坏的形状（列表、字符串）一律当空表，
+    # 界面按「从未拉取」显示，比抛 500 好。
+    out['fetched_at'] = _clean_int_map(out.get('fetched_at'))
+    out['errors'] = _clean_str_map(out.get('errors'))
+    out['counts'] = _clean_int_map(out.get('counts'))
     return out
+
+
+def _clean_int_map(value: object) -> dict[str, int]:
+    if not isinstance(value, dict):
+        return {}
+    out: dict[str, int] = {}
+    for key, item in value.items():
+        try:
+            out[str(key)] = int(item or 0)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _clean_str_map(value: object) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): str(item)[:300] for key, item in value.items() if item is not None}
 
 
 def _deep_merge(base: dict, patch: dict) -> dict:
@@ -352,22 +388,22 @@ def _mask_path(path: str) -> str:
     return '/'.join(segments)
 
 
-def _restore_path_secret(old_path: str, new_path: str) -> str:
-    """`new` 的路径末段是 `***` 时，用 `old` 的末段填回（`keep_secret` 用）。
+def _restore_path_secret(old_path: str, new_path: str) -> tuple[str, bool]:
+    """`new` 的路径末段是 `***` 时，用 `old` 的末段填回。
 
-    填不回来的（旧值末段不是凭据形状）就把这一段**删掉**，与查询参数同一取向：
-    把 `***` 落库等于存了个假 token，拉订阅 404，而错误要到下次刷新才暴露。
+    返回 `(路径, 是否没填回来)`：填不回来时这一段先删掉，由 `keep_secret` 决定
+    要不要整条放弃（见那里的说明）。
     """
     segments = str(new_path or '').split('/')
     if not segments or segments[-1] != MASK:
-        return new_path
+        return new_path, False
     old_segments = str(old_path or '').split('/')
     old_last = old_segments[-1] if old_segments else ''
     if old_last and old_last != MASK and CREDENTIAL_SEGMENT_RE.fullmatch(old_last):
         segments[-1] = old_last
-    else:
-        segments.pop()
-    return '/'.join(segments)
+        return '/'.join(segments), False
+    segments.pop()
+    return '/'.join(segments), True
 
 
 def mask_url(url: str) -> str:
@@ -403,10 +439,19 @@ def keep_secret(old: str, new: str) -> str:
     为什么按「参数值 / 末段」而不是整串替换：用户改的通常只是域名或路径，凭据不该
     因此被迫重新粘贴一遍（同 `proxyroutes.keep_secret` 的取向）。
 
-    填不回来的（`old` 里没有同名参数、末段不是凭据形状）就**删掉它**：留个 `***`
-    落库等于存了个假凭据，拉订阅时认证失败，而错误信息里完全看不出是占位符没还原。
+    **填不回来时整条退回 `old`，绝不把残缺的订阅地址落库。**
+    这条是救回来的：早先的写法是「填不回来就把那段删掉」，于是只要有一轮 `old`
+    已经是脱敏后的值（比如把界面上的 `…?OwO=***` 原样提交回来），存下来的就变成
+    `https://liangxin.xyz/api/v1/liangxin`（查询串丢了）、`…/api/v1/pq`（token
+    丢了）。从此这个源一条节点也拉不到，而界面上看不出任何异常 —— 凭据一旦没了，
+    再保存多少次都填不回来。宁可这一轮不改，也不能把能用的地址换成不能用的。
     """
     text = str(new or '').strip()
+    if not text:
+        # 交上来一个空地址：多半是界面状态没同步（拿空 state 覆盖了真值）。
+        # 旧值有内容就守住它 —— 订阅地址是**唯一**能换回节点的凭据，
+        # 被一次空提交抹掉之后，界面上再也填不回来。
+        return str(old or '').strip()
     if MASK not in text:
         return text
     try:
@@ -416,13 +461,21 @@ def keep_secret(old: str, new: str) -> str:
     except ValueError:
         return text
     pairs: list[tuple[str, str]] = []
+    unresolved = False
     for key, value in parse_qsl(parts.query, keep_blank_values=True):
         if value != MASK:
             pairs.append((key, value))
         elif known.get(key):
             pairs.append((key, known[key]))
+        else:
+            unresolved = True
     query = urlencode(pairs, safe='*') if pairs else ''
-    path = _restore_path_secret(old_parts.path, parts.path)
+    path, path_unresolved = _restore_path_secret(old_parts.path, parts.path)
+    if unresolved or path_unresolved:
+        # 旧值本身就是空的（第一次填 URL）时没什么可保，按删除处理；
+        # 旧值有内容就原样保住它。
+        if str(old or '').strip():
+            return str(old).strip()
     return urlunsplit((parts.scheme, parts.netloc, path, query, parts.fragment))
 
 
@@ -1053,6 +1106,34 @@ def _public(node: dict) -> dict:
     return {field: node.get(field) for field in NODE_FIELDS}
 
 
+def _filter_enabled(payload: dict) -> dict:
+    """按当前「启用」开关把缓存里的节点筛一遍。
+
+    缓存里放着所有源上次拉到的节点，但开关是**随时**可以拨的：关掉一个源之后
+    如果还照原样回缓存，用户会看到「开关关着、列表里它那些节点还在」，最长要等
+    5 分钟 TTL 到点才消失。这里在出口按 `source_name` 过滤，拨开关立刻生效，
+    也不用为此重新拉一遍订阅（一次两条外网请求）。
+    """
+    current = settings()
+    subs = [sub for sub in (current.get('subs') or []) if isinstance(sub, dict)]
+    # 只按「明确关掉的源」筛：设置里根本没有的源（订阅被删了）先留着，
+    # 等缓存 TTL 到点自然消失 —— 否则一份手工构造/迁移中的缓存会被整份清空。
+    disabled = {str(sub.get('name') or '') for sub in subs if not sub.get('enabled')}
+    if not current.get('db_enabled'):
+        disabled.add('v2rayN')
+    if not disabled:
+        return payload
+    nodes = list(payload.get('nodes') or [])
+    kept = [node for node in nodes if str(node.get('source_name') or '') not in disabled]
+    # 问题清单同样按源过滤：源都关掉了，它上次的报错还挂在界面上是噪音。
+    problems = [str(item) for item in (payload.get('problems') or [])
+                if str(item).split('：', 1)[0] not in disabled]
+    if len(kept) == len(nodes) and len(problems) == len(payload.get('problems') or []):
+        return payload
+    return {**payload, 'nodes': kept, 'counts': _counts(kept), 'problems': problems}
+
+
+# ── 缓存 ───────────────────────────────────────────────────
 def _counts(nodes: list[dict]) -> dict:
     """`{total, JP, SG, HK, other}` —— 顺序固定，前端直接按键取。"""
     counts = {'total': len(nodes)}
@@ -1081,17 +1162,32 @@ def load_nodes(refresh: bool = False) -> dict:
     if not refresh:
         cached = _read_cache()
         if cached is not None:
-            return cached
+            return _filter_enabled(cached)
 
     current = settings()
     nodes: list[dict] = []
     problems: list[str] = []
     failed_sources: set[str] = set()
+    # 源名 → 本次拉取时间 / 失败原因：面板源卡片上的「上次拉取」「错误」就是这两张表
+    fetched: dict[str, int] = {}
+    errors: dict[str, str] = {}
 
     for sub in current['subs']:
         if not sub.get('enabled'):
             continue
+        # 上一次刚失败过就先别再打：机场给我们的是 Cloudflare 1015（Retry-After: 5），
+        # 连着点「刷新列表」只会把限流窗口越拖越长，源上一条都拿不到。
+        last_at = int(_clean_int_map(current.get('fetched_at')).get(sub['name']) or 0)
+        last_err = str(_clean_str_map(current.get('errors')).get(sub['name']) or '')
+        left = int(RETRY_COOLDOWN - (time.time() - last_at)) if last_at else 0
+        if last_err and 0 < left:
+            errors[sub['name']] = last_err
+            problems.append(f'{sub["name"]}：{last_err}（{left} 秒内不重试）')
+            failed_sources.add(sub['name'])
+            continue
         items, error = load_sub(sub['name'], sub['url'])
+        fetched[sub['name']] = int(time.time())
+        errors[sub['name']] = error or ''
         nodes.extend(items)
         if error:
             problems.append(f'{sub["name"]}：{error}')
@@ -1099,15 +1195,19 @@ def load_nodes(refresh: bool = False) -> dict:
 
     if current['db_enabled']:
         target = _usable_path(current['db_path']) or find_v2rayn_db()
+        fetched['v2rayN'] = int(time.time())
         if target is None:
+            errors['v2rayN'] = '没有找到节点库（guiNDB.db）'
             problems.append('v2rayN：没有找到节点库（guiNDB.db），请在设置里指定路径')
             failed_sources.add('v2rayN')
         else:
             items, error = load_db(target)
+            errors['v2rayN'] = error or ''
             nodes.extend(items)
             if error:
                 problems.append(f'v2rayN：{error}')
                 failed_sources.add('v2rayN')
+    _record_fetch(fetched, errors)
 
     unique: dict[str, dict] = {}
     for node in nodes:
@@ -1139,12 +1239,57 @@ def load_nodes(refresh: bool = False) -> dict:
             ]
 
     payload = {'nodes': merged, 'counts': _counts(merged), 'problems': problems}
-    # 一条都没拿到（典型是一次 429 或断网）时**不写缓存**：否则面板会在接下来
-    # 5 分钟里一直显示「0 个节点」，而 `problems` 里明明写着原因，用户点了刷新
-    # 也没用（命中缓存）。宁可下次重拉。
-    if merged or not problems:
+    # 每个源这次到底拿到几条：卡片上的「N 条」用它，而不是去数节点缓存
+    # （缓存可能根本没写：有源失败时我们故意不写，见下）。
+    per_source: dict[str, int] = {}
+    for node in merged:
+        name = str(node.get('source_name') or '')
+        per_source[name] = per_source.get(name, 0) + 1
+    _record_fetch(fetched, errors, per_source)
+    # 有源失败时**不写缓存**，理由有两层：
+    # ① 一条都没拿到（429/断网）时若写进去，面板会在接下来 5 分钟里显示「0 个节点」，
+    #    而 `problems` 里明明写着原因，用户点刷新也没用（命中缓存）；
+    # ② 部分源失败时写进去的是「半份」清单：失败的那家用 stale 缓存补齐，但补齐的
+    #    只是当时缓存里有的源 —— 一旦 db 源也开着，写进去的就可能只剩 db 的 107 条
+    #    过时 trojan，而订阅那两家的条数在卡片上变成 0，看着像「节点全没了」。
+    if not failed_sources:
         _write_cache(payload)
+    else:
+        # 有源失败时也有条件写：只要失败的那家在 merged 里仍有货（fresh 或补回的
+        # 缓存都算），这份清单就是完整的，可以落盘。真正要防的是两种坏缓存：
+        # ① 一条都没有（全是 429 / 全被关掉）—— 写进去会让面板在 5 分钟里持续
+        #    显示「共 0 条」，而 problems 里明明写着原因；
+        # ② 失败的那家在 merged 里彻底缺席 —— 写进去就等于把它的节点永久删掉。
+        present = {str(node.get('source_name') or '') for node in merged}
+        if merged and not (failed_sources - present):
+            _write_cache(payload)
     return payload
+
+
+def _record_fetch(fetched: dict[str, int], errors: dict[str, str],
+                  counts: dict[str, int] | None = None) -> None:
+    """把「上次拉取时间 / 上次失败原因 / 上次条数」写回设置（别的一律不碰）。
+
+    旁路信息：写不进去不影响拉节点本身，所以吞掉异常 —— 但**必须**在成功路径上
+    真的写一次，否则界面那行「上次拉取」永远是「从未拉取」。
+    """
+    if not fetched and not errors and not counts:
+        return
+    try:
+        from .. import db
+        stored = _stored()
+        table_at = _clean_int_map(stored.get('fetched_at'))
+        table_err = _clean_str_map(stored.get('errors'))
+        table_cnt = _clean_int_map(stored.get('counts'))
+        table_at.update({str(k): int(v) for k, v in fetched.items()})
+        table_err.update({str(k): str(v) for k, v in errors.items()})
+        table_cnt.update({str(k): int(v) for k, v in (counts or {}).items()})
+        stored['fetched_at'] = table_at
+        stored['errors'] = table_err
+        stored['counts'] = table_cnt
+        db.set_setting(SETTINGS_KEY, stored)
+    except Exception:            # noqa: BLE001 —— 旁路信息，写不进去不影响拉节点
+        pass
 
 
 # ── 可执行文件 / 节点库探测 ──────────────────────────────

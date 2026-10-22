@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 from server import config
+from server.routers import nodes as nodes_router
 from server.services import proxyroutes, routetunnel
 
 ITEMS = [
@@ -63,6 +64,8 @@ class _Base(unittest.TestCase):
         self.upstream = self.root / 'upstream-config.json'
         for name, value in (('ROUTES_CONFIG', self.routes_cfg),
                             ('NODE_ROUTES', self.node_routes),
+                            ('ROUTES_DIR', self.routes_dir),
+                            ('VERIFY', self.routes_dir / 'verify.json'),
                             ('TUNNEL_LOG', self.routes_dir / 'tunnel.log')):
             patch = mock.patch.object(routetunnel, name, value)
             patch.start()
@@ -177,8 +180,8 @@ class PickPortTest(_Base):
 class UpsertRoutesTest(_Base):
     def test_writes_expected_entries(self) -> None:
         routes = routetunnel.upsert_routes(ITEMS)
-        self.assertEqual(routes, [{'name': 'jp2', 'port': 21002},
-                                  {'name': 'sg2', 'port': 21022}])
+        self.assertEqual(routes, [{'id': 'sub:良心云:aaa', 'name': 'jp2', 'port': 21002},
+                                  {'id': 'sub:亏钱:bbb', 'name': 'sg2', 'port': 21022}])
 
         cfg = self._load_routes()
         self.assertIn('in-jp2', self._tags(cfg, 'inbounds'))
@@ -309,6 +312,88 @@ class VerifyRoutesTest(_Base):
         self.assertEqual(routes[0]['exit_info'], 'Japan · Tokyo')
 
 
+class RecordVerifyTest(_Base):
+    """`record_verify`：落地证据落盘（面板靠它把线路对回节点）。"""
+
+    def _verify(self) -> dict:
+        return json.loads((self.routes_dir / 'verify.json').read_text(encoding='utf-8'))
+
+    def test_writes_name_remark_and_ip(self) -> None:
+        routetunnel.record_verify([
+            {'name': 'jp2', 'port': 21002, 'remark': 'JP高速02', 'exit_ip': '203.0.113.7',
+             'ok': True, 'ms': 1234}])
+        row = self._verify()['jp2']
+        self.assertEqual(row['port'], 21002)
+        self.assertEqual(row['remark'], 'JP高速02')
+        self.assertEqual(row['ip'], '203.0.113.7')
+        self.assertTrue(row['ok'])
+        self.assertEqual(row['ms'], 1234)
+        self.assertIn('at', row)
+
+    def test_keeps_other_routes(self) -> None:
+        (self.routes_dir / 'verify.json').write_text(json.dumps(
+            {'jp1': {'port': 21001, 'remark': '老备注', 'ip': '198.51.100.1'}},
+            ensure_ascii=False), encoding='utf-8')
+        routetunnel.record_verify([{'name': 'jp2', 'port': 21002, 'remark': '新',
+                                    'exit_ip': '', 'ok': False}])
+        data = self._verify()
+        self.assertEqual(sorted(data), ['jp1', 'jp2'])
+        self.assertEqual(data['jp1']['ip'], '198.51.100.1')
+        self.assertEqual(data['jp1']['remark'], '老备注')
+
+    def test_missing_or_broken_file_starts_clean(self) -> None:
+        (self.routes_dir / 'verify.json').write_text('{不是 json', encoding='utf-8')
+        routetunnel.record_verify([{'name': 'hk1', 'port': 21041, 'remark': 'HK1'}])
+        self.assertEqual(sorted(self._verify()), ['hk1'])
+
+    def test_blank_name_skipped(self) -> None:
+        routetunnel.record_verify([{'name': '', 'port': 1}, {'port': 2}])
+        self.assertEqual(self._verify(), {})
+
+
+class RouteLinksTest(_Base):
+    """`/api/nodes/list` 里的 `routes`：线路名 → 节点 id / 备注 / 出口 IP。"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.upstream.write_text(json.dumps({
+            'api_key': 'wbk_keep-me',
+            'proxies': {'jp1': 'socks5://127.0.0.1:21001',
+                        'jp2': 'socks5://127.0.0.1:21002'},
+        }, ensure_ascii=False), encoding='utf-8')
+        self.node_routes.write_text(json.dumps({'sub:良心云:abc': 'jp2'},
+                                               ensure_ascii=False), encoding='utf-8')
+        (self.routes_dir / 'verify.json').write_text(json.dumps(
+            {'jp1': {'port': 21001, 'remark': 'JP高速01', 'ip': '198.51.100.9'}},
+            ensure_ascii=False), encoding='utf-8')
+        patch = mock.patch.object(proxyroutes, 'health',
+                                  lambda: {'jp1': {'ok': True, 'exit_ip': '203.0.113.9'}})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_maps_each_route(self) -> None:
+        rows = {row['name']: row for row in nodes_router._route_links()}
+        self.assertEqual(sorted(rows), ['jp1', 'jp2'])
+        # 手工建的 jp1：没有 node id，靠 verify.json 的备注与出口 IP
+        self.assertEqual(rows['jp1']['port'], 21001)
+        self.assertEqual(rows['jp1']['node_id'], '')
+        self.assertEqual(rows['jp1']['remark'], 'JP高速01')
+        self.assertEqual(rows['jp1']['exit_ip'], '203.0.113.9')   # 实测结果优先
+        # 一键转线路建的 jp2：node id 直接反查得到
+        self.assertEqual(rows['jp2']['port'], 21002)
+        self.assertEqual(rows['jp2']['node_id'], 'sub:良心云:abc')
+        self.assertEqual(rows['jp2']['exit_ip'], '')
+
+    def test_broken_side_files_do_not_raise(self) -> None:
+        self.node_routes.write_text('坏了', encoding='utf-8')
+        (self.routes_dir / 'verify.json').write_text('坏了', encoding='utf-8')
+        rows = {row['name']: row for row in nodes_router._route_links()}
+        self.assertEqual(sorted(rows), ['jp1', 'jp2'])
+        self.assertEqual(rows['jp1']['remark'], '')
+        self.assertEqual(rows['jp1']['exit_ip'], '203.0.113.9')
+        self.assertEqual(rows['jp1']['node_id'], '')
+
+
 class TunnelPortsTest(_Base):
     def test_reads_inbound_ports(self) -> None:
         self.assertEqual(routetunnel.tunnel_ports(), [21001, 21021])
@@ -395,6 +480,132 @@ class ApplyEndpointTest(_Base):
 
     def _upstream(self) -> dict:
         return json.loads(self.upstream.read_text(encoding='utf-8'))
+
+
+class UpsertBoundNameTest(_Base):
+    """绑定模式：`item['name']` 指定落进哪条槽位，名字与端口必须沿用。"""
+
+    def _bound(self, **over) -> dict:
+        item = {'id': 'sub:良心云:aaa', 'region': 'JP', 'remark': 'JP高速02',
+                'name': 'jp1',
+                'outbound': {'type': 'vless', 'server': 'jp-new.example',
+                             'server_port': 443, 'uuid': 'uuid-a'}}
+        item.update(over)
+        routes = routetunnel.upsert_routes([item])
+        self.assertEqual(len(routes), 1, routes)
+        return routes[0]
+
+    def test_reuses_slot_name_and_port(self) -> None:
+        route = self._bound()
+        self.assertEqual((route['name'], route['port']), ('jp1', 21001))
+        cfg = self._load_routes()
+        # 槽位没有多出来：还是 jp1 + sg1 两个 inbound，端口各自不变
+        # （`_drop_route` 后重新追加，顺序会变，这里按名字对）
+        ports = {item['tag']: item['listen_port'] for item in cfg['inbounds']}
+        self.assertEqual(ports, {'in-jp1': 21001, 'in-sg1': 21021})
+        # 出站换成了新节点，但仍然串在 front 后面
+        jp1 = next(item for item in cfg['outbounds'] if item.get('tag') == 'jp1')
+        self.assertEqual(jp1['server'], 'jp-new.example')
+        self.assertEqual(jp1['detour'], 'front')
+
+    def test_rebinding_replaces_previous_node_mapping(self) -> None:
+        self._bound()
+        self._bound(id='sub:亏钱:bbb', outbound={'type': 'vless', 'server': 'other.example',
+                                                'server_port': 443, 'uuid': 'uuid-b'})
+        mapping = json.loads(self.node_routes.read_text(encoding='utf-8'))
+        # 槽位只认最后一个节点，旧节点的映射必须被清掉，否则对账表同时指向两条
+        self.assertEqual(mapping, {'sub:亏钱:bbb': 'jp1'})
+
+    def test_unknown_slot_gets_port_from_region_range(self) -> None:
+        route = self._bound(name='jp9')
+        self.assertEqual(route['name'], 'jp9')
+        self.assertIn(route['port'], range(21001, 21020))
+
+    def test_invalid_name_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            routetunnel.upsert_routes([{'id': 'x', 'region': 'JP', 'name': 'a b/c',
+                                        'outbound': {'type': 'vless'}}])
+
+    def test_duplicate_slot_in_batch_keeps_first(self) -> None:
+        routes = routetunnel.upsert_routes([
+            {'id': 'sub:a', 'region': 'JP', 'name': 'jp1',
+             'outbound': {'type': 'vless', 'server': 'a.example', 'server_port': 443}},
+            {'id': 'sub:b', 'region': 'JP', 'name': 'jp1',
+             'outbound': {'type': 'vless', 'server': 'b.example', 'server_port': 443}},
+        ])
+        self.assertEqual([route['id'] for route in routes], ['sub:a'])
+        jp1 = next(item for item in self._load_routes()['outbounds']
+                   if item.get('tag') == 'jp1')
+        self.assertEqual(jp1['server'], 'a.example')
+
+
+class BindEndpointTest(ApplyEndpointTest):
+    """`POST /api/nodes/bind`：把节点装进指定槽位，账号绑定关系不受影响。"""
+
+    def _bind(self, **body):
+        return self.client.post('/api/nodes/bind', json={'verify': False, **body})
+
+    def test_binds_node_into_existing_slot(self) -> None:
+        response = self._bind(items=[{'id': NODE_OK['id'], 'name': 'jp1'}])
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data['written'], 1)
+        route = data['routes'][0]
+        self.assertEqual((route['name'], route['port']), ('jp1', 21001))
+        self.assertEqual(route['remark'], NODE_OK['remark'])
+        # 上游 proxies 里 jp1 的端口不变（账号那边什么都不用改）
+        self.assertEqual(self._upstream()['proxies']['jp1'], 'socks5://127.0.0.1:21001')
+        # 出站已换成这个节点
+        cfg = self._load_routes()
+        jp1 = next(item for item in cfg['outbounds'] if item.get('tag') == 'jp1')
+        self.assertEqual(jp1['server'], NODE_OK['outbound']['server'])
+
+    def test_unknown_slot_rejected(self) -> None:
+        response = self._bind(items=[{'id': NODE_OK['id'], 'name': 'jp99'}])
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('jp99', response.json()['detail'])
+
+    def test_unknown_node_rejected(self) -> None:
+        response = self._bind(items=[{'id': 'sub:没有这个', 'name': 'jp1'}])
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('不在当前列表', response.json()['detail'])
+
+    def test_missing_name_rejected(self) -> None:
+        response = self._bind(items=[{'id': NODE_OK['id']}])
+        self.assertEqual(response.status_code, 400)
+
+    def test_requires_admin(self) -> None:
+        app = self.client.app
+        app.dependency_overrides.pop(__import__('server.security', fromlist=['x'])
+                                     .require_session_admin, None)
+        response = self.client.post('/api/nodes/bind',
+                                    json={'items': [{'id': NODE_OK['id'], 'name': 'jp1'}]})
+        self.assertIn(response.status_code, (401, 403))
+
+
+class VerifyRetryTest(ApplyEndpointTest):
+    """验证失败要补测一次：刚重启的常驻实例第一条连接还握不上手（实测 5.9s 才失败）。"""
+
+    def test_retries_failed_routes_once(self) -> None:
+        calls: list[int] = []
+
+        async def flaky(routes, timeout=8.0):
+            calls.append(len(routes))
+            second = len(calls) > 1
+            return [{**route, 'ok': second,
+                     'exit_ip': '203.0.113.9' if second else '',
+                     'error': '' if second else 'ConnectError: '} for route in routes]
+
+        with mock.patch.object(routetunnel, 'verify_routes', flaky), \
+                mock.patch('time.sleep', lambda seconds: None):
+            response = self.client.post('/api/nodes/apply', json={'verify': True})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(len(calls), 2)                   # 首测 + 补测一次
+        self.assertEqual(calls[0], calls[1])              # 只补测失败的那些
+        self.assertTrue(all(route['ok'] for route in data['routes']))
+        self.assertEqual(data['routes'][0]['exit_ip'], '203.0.113.9')
 
 
 class ApplyHappyPathTest(ApplyEndpointTest):

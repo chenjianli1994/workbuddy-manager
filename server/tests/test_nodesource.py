@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -492,6 +493,24 @@ class TestKeepSecret(unittest.TestCase):
                                       'https://a.example.com/api/v1/pq/***')
         self.assertEqual(kept, 'https://a.example.com/api/v1/pq')
 
+    def test_old_already_masked_is_never_downgraded(self):
+        """旧值本身已经是脱敏串（历史坏数据）时，宁可原样保住，不许再削一刀。
+
+        这条是事故回放：先前「填不回来就删掉」的写法把
+        `…/api/v1/liangxin?OwO=<token>` 存成了 `…/api/v1/liangxin`，
+        凭据一丢掉，之后怎么保存都填不回来，源从此一条节点都拉不到。
+        """
+        old = 'https://a.example.com/api/v1/pq/***'
+        kept = nodesource.keep_secret(old, 'https://a.example.com/api/v1/pq/***')
+        self.assertEqual(kept, old)
+        self.assertIn('***', kept)          # 至少结构还在，人工粘贴新地址即可
+
+    def test_first_time_entry_still_saves(self):
+        """旧值是空（第一次填地址）时没有可保的东西，按模板落库。"""
+        self.assertEqual(
+            nodesource.keep_secret('', 'https://a.example.com/api?OwO=***'),
+            'https://a.example.com/api')
+
     def test_mask_keep_roundtrip(self):
         """两条实测订阅：`mask_url` 之后 `keep_secret` 必须原样还原。"""
         for url in ('https://liangxin.xyz/api/v1/liangxin'
@@ -579,6 +598,18 @@ class TestLoadNodes(unittest.TestCase):
         patcher = mock.patch.object(config, 'NODESCAN_DIR', Path(self._tmp.name))
         patcher.start()
         self.addCleanup(patcher.stop)
+        # `load_nodes` 会把「上次拉取/上次错误」写回设置（真库）。这里换成记录器，
+        # 用例断言它收到什么，同时不把 `data/manager.db` 写脏。
+        self.fetched: list[tuple[dict, dict]] = []
+        self.counts_ledger: list[dict] = []
+
+        def record(at, err, counts=None):
+            self.fetched.append((at, err))
+            self.counts_ledger.append(dict(counts or {}))
+
+        recorder = mock.patch.object(nodesource, '_record_fetch', record)
+        recorder.start()
+        self.addCleanup(recorder.stop)
 
     def _settings(self, *, subs=None, db_enabled=False, db_path=''):
         return {
@@ -770,6 +801,45 @@ class TestLoadNodes(unittest.TestCase):
         self.assertEqual(payload['problems'],
                          ['良心云：HTTPError: HTTP Error 429'])
 
+    def test_failed_source_skipped_within_cooldown(self):
+        """源刚失败过（Cloudflare 1015）→ 冷却期内不再去打，节点从缓存补。"""
+        calls: list[str] = []
+        now = int(time.time())
+        settings = self._settings()
+        settings['fetched_at'] = {'良心云': now - 5}
+        settings['errors'] = {'良心云': '订阅拉取失败：HTTPError: HTTP Error 429'}
+
+        def fake_load_sub(name, url, timeout=15.0):
+            calls.append(name)
+            return [_node(f'sub:{name}:1', 'JP', source_name=name)], ''
+
+        with mock.patch.object(nodesource, 'settings', lambda: settings), \
+                mock.patch.object(nodesource, 'load_sub', fake_load_sub):
+            payload = nodesource.load_nodes(refresh=True)
+
+        self.assertEqual(calls, [])                       # 一次都没打
+        self.assertIn('良心云：', payload['problems'][0])   # 但成因照旧挂着
+        self.assertIn('秒内不重试', payload['problems'][0])
+
+    def test_cooldown_expires(self):
+        """冷却过了就该照常重拉。"""
+        calls: list[str] = []
+        now = int(time.time())
+        settings = self._settings()
+        settings['fetched_at'] = {'良心云': now - nodesource.RETRY_COOLDOWN - 5}
+        settings['errors'] = {'良心云': '订阅拉取失败：HTTPError: HTTP Error 429'}
+
+        def fake_load_sub(name, url, timeout=15.0):
+            calls.append(name)
+            return [_node(f'sub:{name}:1', 'JP', source_name=name)], ''
+
+        with mock.patch.object(nodesource, 'settings', lambda: settings), \
+                mock.patch.object(nodesource, 'load_sub', fake_load_sub):
+            payload = nodesource.load_nodes(refresh=True)
+
+        self.assertEqual(calls, ['良心云'])
+        self.assertEqual(payload['problems'], [])
+
     def test_stale_cache_reader_ignores_ttl(self):
         payload = {'nodes': [_node('sub:良心云:1', 'JP')],
                    'counts': {'total': 1}, 'problems': []}
@@ -779,6 +849,177 @@ class TestLoadNodes(unittest.TestCase):
         self.assertIsNone(nodesource._read_cache())        # TTL 已过
         self.assertEqual(nodesource._read_cache_stale()['nodes'][0]['id'],
                          'sub:良心云:1')
+
+    # ── 缓存落盘的两条硬约束（现场事故：整个列表被写成空）────
+    def test_empty_result_never_overwrites_cache(self):
+        """一条都没拿到时**不许**落盘：否则面板会连着 5 分钟显示「共 0 条」。"""
+        target = Path(self._tmp.name) / 'nodes-cache.json'
+        target.write_text(json.dumps({'at': int(time.time()), 'payload': {
+            'nodes': [_node('sub:良心云:1', 'JP', source_name='良心云')],
+            'counts': {'total': 1}, 'problems': []}}), encoding='utf-8')
+        nodesource._MEM_CACHE = None
+
+        def fake_load_sub(name, url, timeout=15.0):
+            return [], 'HTTPError: HTTP Error 429'
+
+        with mock.patch.object(nodesource, 'settings', lambda: self._settings()), \
+                mock.patch.object(nodesource, 'load_sub', fake_load_sub):
+            payload = nodesource.load_nodes(refresh=True)
+
+        # 这次的结果为空，但缓存里那份还在（下次刷新仍能从 stale 补回来）
+        self.assertEqual(payload['counts']['total'], 1)      # 只有良心的 1 条
+        stale = nodesource._read_cache_stale()
+        self.assertEqual([n['id'] for n in stale['nodes']], ['sub:良心云:1'])
+
+    def test_partial_failure_still_writes_full_snapshot(self):
+        """一个源失败、但它在 merged 里仍有货（缓存补回）→ 这份清单是完整的，可以落盘。"""
+        target = Path(self._tmp.name) / 'nodes-cache.json'
+        target.write_text(json.dumps({'at': int(time.time()), 'payload': {
+            'nodes': [_node('sub:良心云:1', 'JP', source_name='良心云')],
+            'counts': {'total': 1}, 'problems': []}}), encoding='utf-8')
+        nodesource._MEM_CACHE = None
+        subs = [{'name': '良心云', 'url': 'https://a.example.com/api', 'enabled': True},
+                {'name': '亏钱', 'url': 'https://b.example.com/api', 'enabled': True}]
+
+        def fake_load_sub(name, url, timeout=15.0):
+            if name == '良心云':
+                return [], 'HTTPError: HTTP Error 429'
+            return [_node('sub:亏钱:9', 'SG', source_name='亏钱')], ''
+
+        with mock.patch.object(nodesource, 'settings',
+                               lambda: self._settings(subs=subs)), \
+                mock.patch.object(nodesource, 'load_sub', fake_load_sub):
+            nodesource.load_nodes(refresh=True)
+
+        written = json.loads(target.read_text(encoding='utf-8'))
+        self.assertEqual({n['id'] for n in written['payload']['nodes']},
+                         {'sub:良心云:1', 'sub:亏钱:9'})
+
+    def test_missing_failed_source_keeps_cache_intact(self):
+        """失败的那家在 merged 里彻底缺席（缓存里也没有它）→ 不许落盘，免得把它删掉。"""
+        target = Path(self._tmp.name) / 'nodes-cache.json'
+        target.write_text(json.dumps({'at': int(time.time()), 'payload': {
+            'nodes': [_node('sub:良心云:1', 'JP', source_name='良心云')],
+            'counts': {'total': 1}, 'problems': []}}), encoding='utf-8')
+        nodesource._MEM_CACHE = None
+        subs = [{'name': '良心云', 'url': 'https://a.example.com/api', 'enabled': True},
+                {'name': '亏钱', 'url': 'https://b.example.com/api', 'enabled': True}]
+
+        def fake_load_sub(name, url, timeout=15.0):
+            return [], f'HTTPError: HTTP Error 429（{name}）'
+
+        with mock.patch.object(nodesource, 'settings',
+                               lambda: self._settings(subs=subs)), \
+                mock.patch.object(nodesource, 'load_sub', fake_load_sub):
+            payload = nodesource.load_nodes(refresh=True)
+
+        self.assertEqual([n['id'] for n in payload['nodes']], ['sub:良心云:1'])
+        written = json.loads(target.read_text(encoding='utf-8'))
+        self.assertEqual([n['id'] for n in written['payload']['nodes']], ['sub:良心云:1'])
+
+    # ── 源卡片上的「上次拉取 / 错误」（m01539）──────────────
+    def test_records_fetched_at_and_errors(self):
+        """`load_nodes` 必须把「上次拉取/上次错误」交给 `_record_fetch`。
+
+        这两个值以前只被读、从没被写，源卡片上永远是「从未拉取」。
+        """
+        def fake_load_sub(name, url, timeout=15.0):
+            if name == '良心云':
+                return [_node('sub:良心云:1', 'JP', source_name='良心云')], ''
+            return [], 'HTTPError: HTTP Error 429'
+
+        subs = [{'name': '良心云', 'url': 'https://a.example.com/api', 'enabled': True},
+                {'name': '亏钱', 'url': 'https://b.example.com/api', 'enabled': True}]
+        before = int(time.time())
+        with mock.patch.object(nodesource, 'settings',
+                               lambda: self._settings(subs=subs)), \
+                mock.patch.object(nodesource, 'load_sub', fake_load_sub):
+            nodesource.load_nodes(refresh=True)
+        self.assertEqual(len(self.fetched), 2)      # 第一次报时间/错误，第二次补条数
+        at, err = self.fetched[0]
+        self.assertEqual(set(at), {'良心云', '亏钱'})
+        self.assertGreaterEqual(at['良心云'], before)
+        self.assertEqual(err['良心云'], '')
+        self.assertEqual(err['亏钱'], 'HTTPError: HTTP Error 429')
+        # 条数账本：卡片上的「N 条」只读它
+        self.assertEqual(self.counts_ledger[-1], {'良心云': 1})
+
+    def test_records_db_fetch_even_when_missing(self):
+        """库找不到也要落时间+原因，否则卡片上看不出「试过但没找到」。"""
+        subs = [{'name': '良心云', 'url': 'https://a.example.com/api', 'enabled': True}]
+        with mock.patch.object(nodesource, 'settings',
+                               lambda: self._settings(subs=subs, db_enabled=True)), \
+                mock.patch.object(nodesource, 'load_sub', lambda *a, **k: ([], '')), \
+                mock.patch.object(nodesource, 'find_v2rayn_db', lambda: None):
+            nodesource.load_nodes(refresh=True)
+        at, err = self.fetched[0]
+        self.assertIn('v2rayN', at)
+        self.assertIn('没有找到节点库', err['v2rayN'])
+
+    def test_settings_keeps_fetch_tables(self):
+        """`settings()` 只认 `_defaults()` 里的键 —— 表不在其中就会被吃掉。"""
+        self.assertIn('fetched_at', nodesource._defaults())
+        self.assertIn('errors', nodesource._defaults())
+        with mock.patch.object(nodesource, '_stored',
+                               lambda: {'fetched_at': {'良心云': 1790000000, '坏数据': 'x'},
+                                        'errors': {'亏钱': 'HTTPError: 429'}}):
+            out = nodesource.settings()
+        self.assertEqual(out['fetched_at'], {'良心云': 1790000000})
+        self.assertEqual(out['errors'], {'亏钱': 'HTTPError: 429'})
+
+    def test_cache_filtered_by_enabled_source(self):
+        """缓存里仍留着已关掉的源 → 出口要按 `source_name` 筛掉。"""
+        subs = [{'name': '良心云', 'url': 'https://a.example.com/api', 'enabled': True},
+                {'name': '亏钱', 'url': 'https://b.example.com/api', 'enabled': False}]
+        payload = {'nodes': [_node('sub:良心云:1', 'JP', source_name='良心云'),
+                             _node('sub:亏钱:2', 'SG', source_name='亏钱')],
+                   'counts': {'total': 2, 'JP': 1, 'SG': 1, 'HK': 0, 'other': 0},
+                   'problems': ['亏钱：HTTPError: HTTP Error 429']}
+        target = Path(self._tmp.name) / 'nodes-cache.json'
+        target.write_text(json.dumps({'at': int(time.time()), 'payload': payload}),
+                          encoding='utf-8')
+        nodesource._MEM_CACHE = None
+        with mock.patch.object(nodesource, 'settings',
+                               lambda: self._settings(subs=subs)):
+            out = nodesource.load_nodes(refresh=False)
+        self.assertEqual([node['id'] for node in out['nodes']], ['sub:良心云:1'])
+        self.assertEqual(out['counts'],
+                         {'total': 1, 'JP': 1, 'SG': 0, 'HK': 0, 'other': 0})
+        self.assertEqual(out['problems'], [])
+
+    def test_partial_failure_does_not_poison_cache(self):
+        """一个源失败 + 另一个成功 → **不写缓存**，别把半份清单存下来。
+
+        现场：订阅两家都被 429，db 源开着且成功，旧代码把「只有 db 的 107 条」
+        写进了缓存 —— 接下来 5 分钟两张订阅卡片的条数都是 0，看着像节点全丢了。
+        """
+        subs = [{'name': '良心云', 'url': 'https://a.example.com/api', 'enabled': True},
+                {'name': '亏钱', 'url': 'https://b.example.com/api', 'enabled': True}]
+
+        def fake_load_sub(name, url, timeout=15.0):
+            if name == '良心云':
+                return [_node(f'sub:{name}:1', 'JP', source_name=name)], ''
+            return [], 'HTTPError: HTTP Error 429'
+
+        with mock.patch.object(nodesource, 'settings',
+                               lambda: self._settings(subs=subs, db_enabled=True)), \
+                mock.patch.object(nodesource, 'load_sub', fake_load_sub), \
+                mock.patch.object(nodesource, 'load_db',
+                                  lambda path: ([_node('db:1', 'SG', source_name='v2rayN')], '')):
+            nodesource.load_nodes(refresh=True)
+        self.assertFalse((Path(self._tmp.name) / 'nodes-cache.json').exists())
+
+    def test_success_writes_cache(self):
+        """全部源成功 → 照常写缓存（别因为修上面的问题把缓存也关掉了）。"""
+        subs = [{'name': '良心云', 'url': 'https://a.example.com/api', 'enabled': True}]
+        with mock.patch.object(nodesource, 'settings',
+                               lambda: self._settings(subs=subs)), \
+                mock.patch.object(nodesource, 'load_sub',
+                                  lambda *a, **k: ([_node('sub:良心云:1', 'JP',
+                                                          source_name='良心云')], '')):
+            nodesource.load_nodes(refresh=True)
+        cached = json.loads((Path(self._tmp.name) / 'nodes-cache.json').read_text(encoding='utf-8'))
+        self.assertEqual(len(cached['payload']['nodes']), 1)
 
 
 if __name__ == '__main__':
