@@ -665,19 +665,6 @@ export const proxyApi = {
   import: (text: string) =>
     post<{imported: number; problems: string[]}>('/api/proxy-routes/import', {text}),
   probe: (name: string) => post<ProxyProbe>('/api/proxy-routes/probe', {name}),
-  /**
-   * 批量探测全部线路：一次跑完并落库，返回可用 / 失联名单。
-   * 不传 names 就是全部；限流在服务端（并发 4），这里不用自己排。
-   */
-  probeAll: (names?: string[]) =>
-    post<{
-      results: Record<string, ProxyProbe>;
-      total: number;
-      ok_count: number;
-      fail_count: number;
-      ok_names: string[];
-      fail_names: string[];
-    }>('/api/proxy-routes/probe-all', names && names.length ? {names} : {}),
   /** 绑定管理：全部账号 + 各自绑定的线路（空 = 跟随池策略） */
   bindings: (upstreamId?: number | null) =>
     get<RouteBindingsResponse>('/api/proxy-routes/bindings' + groupQs(upstreamId)),

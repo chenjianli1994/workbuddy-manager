@@ -188,7 +188,6 @@ class PostParamLocationAuditTest(unittest.TestCase):
         '/api/accounts/upload': {'upstream_id', 'overwrite'},
         # 批量探测全部线路：`?upstream_id=` 用来把探测范围限定在某个账号分组
         # （服务端拿它定位 auths 目录），前端目前不带、走默认分组。
-        '/api/proxy-routes/probe-all': {'upstream_id'},
         '/api/restart': {'upstream_id'},
     }
 
