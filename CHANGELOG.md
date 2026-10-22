@@ -24,10 +24,10 @@
 ### 变更
 
 - **面板侧「出口线路」功能整体关闭：签到 / 刷新 token / 扫码登录 / 余额查询一律直连**
-  （`config.ACCOUNT_PROXY_ENABLED = False`）。起因是实测发现「一键签到有些号签到不了、
+  （总开关默认关闭）。起因是实测发现「一键签到有些号签到不了、
   刷新 token 有些也刷新不了」，根因不在号，而在这层线路上：8 条线路里 `jp3` 的 TLS
   握手 16.6 s 超时、`jp4` 的 SOCKS 直接回 `reply=1`、`jp1`/`jp6` 握手 7~14 s，而
-  签到/刷新的 `connect` 超时只有 **5 秒**（`services/tencent.py`），于是日志里成片
+  签到/刷新的连接超时只有 **5 秒**，于是日志里成片
   `ConnectTimeout` / `General SOCKS server failure`。cn 号直连 `copilot.tencent.com`
   只要 **~120 ms**，绕线路纯属多一层故障面（实测签到从超时变成 1.05 s 返回）。
 
@@ -37,7 +37,7 @@
 
   **上游那份不动**：`workbuddy2api/config.json` 的 `proxies` 段与 auth 文件里的
   `proxy` 字段是国际版**模型流量**的出口链（本机直连 `www.workbuddy.ai` 握手就超时），
-  与面板这套是两条独立的链。要恢复面板侧线路，把 `ACCOUNT_PROXY_ENABLED` 改回 `True`
+  与面板这套是两条独立的链。要恢复面板侧线路，把总开关改回开启
   即可，策略层（绑定 → 池 → 全局）本身没动。
 
 ### 新增
