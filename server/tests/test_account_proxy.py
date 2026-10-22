@@ -16,10 +16,6 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from server import config, security
-# 这些用例覆盖的是「出口线路」策略层与绑定机制本身。功能开关自 2026-10-23 起默认
-# 关闭（面板侧全部直连，见 config.ACCOUNT_PROXY_ENABLED），这里显式打开，否则测的
-# 就不是策略了。开关关闭时的行为由 test_proxy_switch_off.py 覆盖。
-config.ACCOUNT_PROXY_ENABLED = True
 from server.routers import accounts
 from server.services import modelcatalog, renew, tencent, wb2api
 
@@ -59,10 +55,7 @@ class AccountProxyTest(unittest.TestCase):
     def test_route_list_never_exposes_proxy_urls(self):
         response = self.client.get('/api/proxies')
         self.assertEqual(response.status_code, 200)
-        # `enabled` 是面板侧出口线路总开关（config.ACCOUNT_PROXY_ENABLED）：本模块
-        # 顶层已打开它，所以这里是 True。关掉时前端靠它隐藏整列。
-        self.assertEqual(response.json(),
-                         {'routes': ['route-a', 'route-b'], 'default': '', 'enabled': True})
+        self.assertEqual(response.json(), {'routes': ['route-a', 'route-b'], 'default': ''})
         self.assertNotIn('proxy.example', response.text)
 
     def test_route_list_requires_authentication(self):

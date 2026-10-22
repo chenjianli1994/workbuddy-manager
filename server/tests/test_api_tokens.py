@@ -295,20 +295,6 @@ class WriteEndpointScopeMatrixTest(unittest.TestCase):
         'PUT /api/settings/proxy-pool',
         'POST /api/proxy-routes/probe',
         'POST /api/proxy-routes/probe-all',
-        # 节点探测与一键转线路（设置 → 代理 → 节点探测）：会起临时 sing-box 进程、
-        # 改写常驻隧道产物与上游 config.json 的 proxies 段（等于改「谁的流量从哪个
-        # 出口出去」），订阅地址本身还是凭据载体 —— 与上面几条同级，只对会话开放。
-        # `POST /api/nodes/list` 语义是读（带 body 只能用 POST），但它会把订阅里
-        # 的节点清单拉出来，同样不该对令牌开放。
-        'POST /api/nodes/list',
-        'PUT /api/nodes/sources',
-        'POST /api/nodes/scan',
-        'POST /api/nodes/scan/cancel',
-        'POST /api/nodes/apply',
-        # 把某个槽位（jp1…）的出口换成另一个节点：改的是所有绑在这条线路上的账号
-        # 实际走的出口，token 泄露者能借此把流量导去自己的机器，必须仅会话。
-        'POST /api/nodes/bind',
-        'POST /api/nodes/tunnel/restart',
         # Upstash 连通性测试：会拿**已保存的 Token** 向外部发请求（审计 2026-10-18），
         # 泄露的 token 不该能借它探测 / 外带凭据。
         'POST /api/settings/upstash/test',

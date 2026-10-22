@@ -38,10 +38,6 @@ import type {
   Me,
   ModelCatalog,
   ModelListResponse,
-  NodeApplyResult,
-  NodeList,
-  NodeScanJob,
-  NodeSourceList,
   Page,
   PgSyncConfig,
   PgSyncConfigResponse,
@@ -170,7 +166,7 @@ const groupQs = (upstreamId?: number | null): string =>
   upstreamId == null ? '' : `?upstream_id=${encodeURIComponent(String(upstreamId))}`;
 
 export const accountApi = {
-  proxies: () => get<{routes: string[]; default: string; enabled?: boolean}>('/api/proxies'),
+  proxies: () => get<{routes: string[]; default: string}>('/api/proxies'),
   setProxy: (filename: string, proxy: string, upstreamId?: number | null) =>
     put<{ok: boolean; proxy: string; reload_triggered: boolean}>(
       `/api/accounts/${encodeURIComponent(filename)}/proxy` + groupQs(upstreamId), {proxy}),
@@ -698,48 +694,6 @@ export const proxyApi = {
                            global_proxy_enabled?: boolean}) =>
     put<ProxySettings>('/api/settings/proxy', body),
   probeGlobal: () => post<ProxyProbe>('/api/settings/proxy/probe', {}),
-};
-
-/* ── 节点探测（订阅 → 临时隧道 → 常驻线路） ──────────────
- *
- * 与 proxyApi 同一套包装：同一个 http 实例（带 BASE_PATH 与 withCredentials）、
- * 同一个错误处理（errText 过短语表）。扫描是**后台任务**，POST /scan 只负责
- * 起任务并回第一份状态，进度靠 scanStatus 轮询。
- */
-export const nodeApi = {
-  sources: () => get<NodeSourceList>('/api/nodes/sources'),
-  /** 字段都可选，只改传了的；url 里带 *** 时服务端沿用已存的那份 */
-  saveSources: (body: {
-    subs?: {name: string; url: string; enabled: boolean}[];
-    db_path?: string;
-    db_enabled?: boolean;
-    regions?: string[];
-    front_port?: number;
-    singbox_exe?: string;
-    concurrency?: number;
-    timeout?: number;
-  }) => put<NodeSourceList>('/api/nodes/sources', body),
-  /** refresh=true 重新拉订阅；false 用缓存（默认） */
-  list: (refresh = false) => post<NodeList>('/api/nodes/list', {refresh}),
-  /** ids 非空 = 只测这些；已有扫描在跑时后端回 409 */
-  scan: (body: {regions?: string[]; ids?: string[]; concurrency?: number; timeout?: number}) =>
-    post<{job: NodeScanJob}>('/api/nodes/scan', body),
-  scanStatus: () => get<NodeScanJob>('/api/nodes/scan'),
-  /** 协作式取消：置标志位，当前这条测完就停 */
-  cancel: () => post<{ok: boolean; running: boolean}>('/api/nodes/scan/cancel'),
-  apply: (body: {
-    ids: string[];
-    assign?: {count: number; include_bound: boolean};
-    verify?: boolean;
-  }) => post<NodeApplyResult>('/api/nodes/apply', body),
-  /** 把节点装进指定的已有线路槽位（jp1…）：名字与端口不变，账号绑定不用改 */
-  bind: (body: {
-    items: {id: string; name: string}[];
-    verify?: boolean;
-  }) => post<NodeApplyResult>('/api/nodes/bind', body),
-  restartTunnel: () =>
-    post<{restarted: boolean; listening: number[]; missing: number[]}>(
-      '/api/nodes/tunnel/restart', {}),
 };
 
 export const settingsApi = {

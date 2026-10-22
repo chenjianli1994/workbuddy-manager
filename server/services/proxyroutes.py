@@ -330,11 +330,6 @@ def _write_binding(filename: str, directory: Path, name: str) -> None:
     还有效）；`proxy_session` **保留**：旧版 `{account}` 模板地址还靠它认会话名，
     清掉就等于给那个账号换一个出口 IP。
     """
-    if name and not config.ACCOUNT_PROXY_ENABLED:
-        # 面板侧出口线路整体停用期间（见 config.ACCOUNT_PROXY_ENABLED），连节点绑定
-        # 这条旁路也要挡住 —— 否则会出现「节点绑上了、解析层却不采信」的假象。
-        # 解除绑定（name 为空）照旧放行：它只删字段，不会让请求改走线路。
-        raise RouteError('出口线路功能已关闭，不再支持给账号绑定线路', 400)
     wb2api.set_account_proxy(filename, name, directory)
     path = directory / filename
     try:

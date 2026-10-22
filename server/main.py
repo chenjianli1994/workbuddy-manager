@@ -15,7 +15,7 @@ from . import config, db, redpacket, security
 from .iputil import client_ip
 from .stdio_utf8 import force_utf8_stdio
 from .routers import (
-    accounts, anthropic, auth, gateway, keys, logs, models, nodes, playground,
+    accounts, anthropic, auth, gateway, keys, logs, models, playground,
     pgsync as pgsync_router, redpackets, responses, security as security_router,
     proxies, settings, stats, system, tokens, upstreams,
 )
@@ -183,8 +183,6 @@ app.include_router(tokens.router)
 app.include_router(settings.router)
 # 代理线路与全局出口代理（设置 → 代理）
 app.include_router(proxies.router)
-# 节点探测与一键转线路（设置 → 代理 → 节点探测）
-app.include_router(nodes.router)
 # PostgreSQL 异地备份：把本地数据镜像出去、需要时拉回来（见 services/pgsync）
 app.include_router(pgsync_router.router)
 # 多上游（账号池分组）：密钥绑定上游 = 请求走那个池，见 upstreamsvc

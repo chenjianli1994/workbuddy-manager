@@ -23,11 +23,6 @@ from fastapi.testclient import TestClient
 from server import config, db, security
 from server.routers import proxies
 from server.services import proxyroutes as pr
-# 这些用例覆盖的是「出口线路」策略层与绑定机制本身。功能开关自 2026-10-23 起默认
-# 关闭（面板侧全部直连，见 config.ACCOUNT_PROXY_ENABLED），这里显式打开，否则测的
-# 就不是策略了。开关关闭时的行为由 test_proxy_switch_off.py 覆盖。
-config.ACCOUNT_PROXY_ENABLED = True
-
 ADMIN = {'username': 'admin', 'role': 'admin'}
 A = 'socks5://u:pw@a.example.dev:10000'
 B = 'socks5://u:pw@b.example.dev:10000'

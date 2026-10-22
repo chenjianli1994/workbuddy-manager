@@ -70,12 +70,6 @@ DB_PATH = Path(_env('WB_DB', str(DATA_DIR / 'manager.db')))
 USERS_FILE = Path(_env('WB_USERS_FILE', str(DATA_DIR / 'users.json')))
 STATIC_DIR = Path(_env('WB_STATIC_DIR', str(ROOT / 'web' / 'out')))
 
-# 节点探测（订阅 → 临时 sing-box → 出口 IP）
-NODESCAN_DIR = Path(_env('WB_NODESCAN_DIR', str(DATA_DIR / 'nodescan')))
-V2RAYN_DB = Path(_env('WB_V2RAYN_DB', ''))            # 空 = 自动探测
-SINGBOX_EXE = Path(_env('WB_SINGBOX_EXE', ''))        # 空 = 自动探测
-NODESCAN_FRONT_PORT = _env_int('WB_NODESCAN_FRONT_PORT', 10808)
-
 # 子路径部署时的 URL 前缀，留空 = 根路径部署（默认）。
 #
 # 反向代理把 `/workbuddy-manager/...` 剥掉前缀再转发给本服务，所以路由本身不需要
@@ -430,17 +424,6 @@ def _render_for(auth: dict, url: str) -> str:
         if SESSION_PLACEHOLDER in url else url
 
 
-# 面板侧「出口线路」总开关（2026-10-23 起临时关闭，国内海外一律直连）。
-#
-# 关掉之后：签到 / 刷新 token / 扫码登录 / 余额查询这些**面板自己发往腾讯**的请求
-# 全部直连，不再经过 jp1..jp6 / sg1 / sg2。原因见 resolve_account_proxy 的说明。
-#
-# 注意**不动** `workbuddy2api/config.json` 的 `proxies` 段与 auth 文件里的 `proxy`
-# 字段 —— 那是上游自己（模型流量）的出口线路，与面板这套是两条独立的链：
-# 国际版号的模型请求直连 www.workbuddy.ai 会握手超时，删掉那份就全废了。
-ACCOUNT_PROXY_ENABLED = False
-
-
 def resolve_account_proxy(auth: dict) -> str | None:
     """这个账号这次该走哪条线路。顺序（与参考项目的语义一致）：
 
@@ -450,10 +433,6 @@ def resolve_account_proxy(auth: dict) -> str | None:
       2. **代理池**（开启且有启用中的线路）→ 按策略挑一条（间隔内粘住）。
       3. **全局上游代理**（开启且配了地址）。
       4. 直连。
-
-    这里是**纯策略**函数：只回答「按配置该走哪条线」，不看功能开关。真正的入口是
-    `account_proxy()` —— 它在 `ACCOUNT_PROXY_ENABLED` 关闭时直接返回 None（面板侧
-    出口线路整体停用期间，签到/刷新/登录/余额一律直连）。
     """
     bound = str(auth.get('proxy') or '').strip()
     if bound:
@@ -504,17 +483,7 @@ def global_http_proxy() -> str:
 
 
 def account_proxy(auth: dict) -> str | None:
-    """无绑定时沿用既有出口；绑定无效时拒绝发出请求（对外保持原签名）。
-
-    这里是**唯一的功能开关**：`ACCOUNT_PROXY_ENABLED` 为假时一律直连，不再看绑定
-    线路、代理池、全局上游代理。2026-10-23 起临时关闭 —— 实测 8 条线路里 jp3 TLS
-    握手超时、jp4 的 SOCKS 直接回 reply=1、jp1/jp6 握手 7~14s，而签到/刷新的
-    connect 超时只有 5s（`tencent.py`），于是「一键签到」「刷新 token」成片失败，
-    日志全是 ConnectTimeout / General SOCKS server failure；cn 号直连
-    `copilot.tencent.com` 只要 ~120ms，绕线路纯属多一层故障面。
-    """
-    if not ACCOUNT_PROXY_ENABLED:
-        return None
+    """无绑定时沿用既有出口；绑定无效时拒绝发出请求（对外保持原签名）。"""
     return resolve_account_proxy(auth)
 
 

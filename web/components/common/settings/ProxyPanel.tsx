@@ -22,7 +22,6 @@ import {notify} from '@/lib/toast';
 import type {ProxyProbe, ProxyRoute, ProxySettings, ProxyPool, RouteAccount} from '@/lib/types';
 import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
 import {EmptyState} from '@/components/common/layout/EmptyState';
-import {NodeScanPanel} from '@/components/common/settings/NodeScanPanel';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -359,8 +358,6 @@ export function ProxyPanel() {
 
   return (
     <div className="space-y-4">
-      {/* ── 节点探测（订阅/节点库 → 探测 → 一键转线路）── */}
-      <NodeScanPanel />
 
       {/* ── 池配置 + 线路表 ── */}
       <div className="rounded-[20px] bg-muted p-4">

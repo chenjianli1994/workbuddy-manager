@@ -208,11 +208,6 @@ async def upload_accounts(
             for entry in _uploaded_entries(raw):
                 try:
                     account = _uploaded_account(entry, name)
-                    if not config.ACCOUNT_PROXY_ENABLED:
-                        # 出口线路功能已关闭（见 config.ACCOUNT_PROXY_ENABLED）：
-                        # 旧导出包里带的线路一律忽略，免得导入后又留下「绑了线路但
-                        # 解析层不采信」的怪状态。
-                        account['proxy'] = ''
                     if account['proxy']:
                         try:
                             config.account_proxy({'proxy': account['proxy']})
@@ -404,13 +399,7 @@ def _reload_target(group: dict) -> dict | None:
 
 @router.get('/proxies')
 def available_proxies(user: dict = Depends(security.current_user)) -> dict:
-    return {
-        'routes': sorted(config.proxy_routes()),
-        'default': config.DEFAULT_ACCOUNT_PROXY,
-        # 面板侧出口线路总开关（config.ACCOUNT_PROXY_ENABLED）。false 时前端整列隐藏、
-        # 后端拒绝绑定 —— 2026-10-23 起临时关闭，全部直连。
-        'enabled': bool(config.ACCOUNT_PROXY_ENABLED),
-    }
+    return {'routes': sorted(config.proxy_routes()), 'default': config.DEFAULT_ACCOUNT_PROXY}
 
 
 @router.put('/accounts/{filename}/proxy')
@@ -423,11 +412,6 @@ async def account_set_proxy(
     if not isinstance(name, str):
         raise HTTPException(status_code=400, detail='proxy 必须是线路名或空字符串')
     name = name.strip()
-    if not config.ACCOUNT_PROXY_ENABLED:
-        raise HTTPException(
-            status_code=400,
-            detail='出口线路功能已关闭（面板与上游的请求都直连），不再支持给账号绑定线路',
-        )
     group = _group(upstream_id)
     auth_dir = _require_dir(group)
     try:
