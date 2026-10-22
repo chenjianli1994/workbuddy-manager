@@ -1,0 +1,274 @@
+diff --git a/internal/upstream/sanitize.go b/internal/upstream/sanitize.go
+--- a/internal/upstream/sanitize.go
++++ b/internal/upstream/sanitize.go
+@@ -13,10 +13,10 @@
+ // sanitizeFeatures 特征预检：任一命中才进入净化（strings.Contains 快速路径，
+ // 普通请求全不中 → 原样返回，零分配）。
+ var sanitizeFeatures = []string{
+-	"x-anthropic-billing-header", // header 键值段键名
+-	"cc_entrypoint=",             // 尾随裸键值（截断前缀即可命中）
+-	"You are Claude Code",        // 身份句（截断前缀即可命中）
+-	"Main branch (",              // 注入指令句（截断前缀即可命中）
++	"x-anthropic-billing-header",                      // header 键值段键名
++	"cc_entrypoint=",                                  // 尾随裸键值（截断前缀即可命中）
++	"You are Claude Code",                             // 身份句（截断前缀即可命中）
++	"Main branch (",                                   // 注入指令句（截断前缀即可命中）
+ 	"You are a coding agent running in the Codex CLI", // Codex instructions 首段（截断前缀即可命中）
+ 	"github.com/anthropics/",                          // 反馈句里的 Anthropic 仓库链接
+ 	"11128",                                           // 上游反探测：裸数字错误码
+@@ -100,35 +100,46 @@
+ //   - 句尾按「点 + 空白/行尾」收口，不能用 `[^\n]*\.` 直到第一个点为止：
+ //     模型名自带点（deepseek-v4.1-flash），那样只会吃掉 "…v4." 留下 "1-flash model."。
+ //     `{0,120}` 是宽松上限，防止某行没有可用的句尾时一路吃到行尾。
+-//   - 整句（含句号）一起替换：只改前半句会留下 "You are a helpful AI assistant.DeepSeek
+-//     Harness." 这种残句；替换串自带句号，语义上就是「一个普通的助手」。
++//   - 整句（含句号）一起**删掉**：只删前半句会留下 "…DeepSeek Harness." 这种残句。
+ //   - 命中位置不限行首：真实请求里这句是 system 第一条，但客户端也可能把它嵌在
+ //     模板里（"<system>You are …"）。放宽的代价只是把一句自我介绍换个说法。
+ var sanitizeDshRe = regexp.MustCompile(
+ 	`(?i)\byou are (?:a|an) (?:ai )?(?:coding )?(?:agent|assistant) (?:powered by|built on) [^\n]{0,120}?\.(\s|$)`)
+ 
+-// sanitizeDshRepl 是上面那句的替身：中性、无品牌，不含任何已知指纹片段。
+-// `${1}` 把句尾那个空白/行尾原样接回去——不接的话 "…Harness. Use the read tool"
+-// 会粘成 "assistant.Use"，把两条指令并成一条。
+-const sanitizeDshRepl = "You are a helpful AI assistant.${1}"
++// sanitizeDshRepl 就是「删除」：整句（含句号）去掉，**不注入任何替身句**。
++// 参考 WorkBuddy 自己的 system —— 整份提示词里没有任何 "You are …" 身份声明，
++// 上游拦的是「身份句」这个形状，所以最稳的形态是不产生身份句。
++// `${1}` 把句尾那个空白/行尾原样接回去——不接的话相邻两条指令会粘成一句。
++const sanitizeDshRepl = "${1}"
+ 
+ // sanitizeDshGuiRe 通配层：DSH 运行时上下文里的 Web GUI 段落（issue #246 后续实测）。
+ //
+ // 上游的匹配**不是单句**：单独一句
+ //
+-//	You are interacting with the user through the DeepSeek Harness Web GUI whose
++//	You are interacting with the user through the DeepSeek-Harness Web GUI whose
+ //	URL the runtime context names.
+ //
+ // 会放行；但连同下一句 "When the user refers to … they mean this GUI." 组成
+ // 221 字符的**连续文本**就返回 400 code=11-128。二分实测：前缀 220 字符成功、
+ // 221 字符失败，说明匹配窗口横跨两句，单句改写无效（两句各自单独测都放行）。
+ //
+-// 因此对段落里的品牌短语做最小改写（插入连字符）：破坏逐字匹配、语义不变，
+-// 且该短语只出现在被拦段落内，不会误伤正常对话。实测改写后上游放行。
+-var sanitizeDshGuiRe = regexp.MustCompile(`(?i)DeepSeek Harness Web GUI`)
+-
+-// sanitizeDshGuiRepl 替换串：保留品牌可读性，仅插入一个连字符。
+-const sanitizeDshGuiRepl = "DeepSeek-Harness Web GUI"
++// 处置（2026-10-22，与身份句那条统一）：**整段删掉，不留替身**。
++// 参考 WorkBuddy 自己的 system —— 整份提示词里没有任何 "You are …" 身份声明，
++// 只有一行 "This conversation is powered by <model>" 归因。上游拦的是「身份句」
++// 这个形状，所以最干净的形态是**不产生身份句**，而不是换一句话。
++// `[- ]` 同时匹配官方的空格形态与本机旧改写后的连字符形态；`(?s)` 兼容换行。
++var sanitizeDshGuiRe = regexp.MustCompile(
++	`(?is)You are interacting with the user through the DeepSeek[- ]Harness Web GUI.{0,400}?they mean this GUI\.?`)
++
++// sanitizeDshGuiRepl 替换串：空 —— 整段删除，不留任何替身句。
++const sanitizeDshGuiRepl = ""
++
++// sanitizeDshGuiBrandRe 兜底：段落形态将来若漂移（上面的正则没命中），至少把品牌
++// 短语断开，保住「不再逐字命中」这条底线。语义不变、只插一个连字符。
++var sanitizeDshGuiBrandRe = regexp.MustCompile(`(?i)DeepSeek[- ]Harness Web GUI`)
++
++// sanitizeDshGuiBrandRepl 兜底替换串。
++const sanitizeDshGuiBrandRepl = "DeepSeek-Harness Web GUI"
+ 
+ // sanitizeText 单段文本净化：预检不中 → 返回原串（零分配）。
+ func sanitizeText(text string) string {
+@@ -139,8 +150,10 @@
+ 		text = strings.ReplaceAll(text, rw[0], rw[1])
+ 	}
+ 	text = sanitizeDshRe.ReplaceAllString(text, sanitizeDshRepl)
+-	// DSH Web GUI 段落：上游按「跨两句的连续文本」拦截，必须动品牌短语才拆得开。
++	// DSH Web GUI 段落：整段删掉（身份句形态一律不保留）。
+ 	text = sanitizeDshGuiRe.ReplaceAllString(text, sanitizeDshGuiRepl)
++	// 兜底：段落形态漂移时，至少把品牌短语断开，别让它逐字命中。
++	text = sanitizeDshGuiBrandRe.ReplaceAllString(text, sanitizeDshGuiBrandRepl)
+ 	if sanitizeHdrRe.MatchString(text) {
+ 		text = sanitizeHdrRe.ReplaceAllString(text, "")
+ 	}
+@@ -174,9 +187,9 @@
+ 	if sanitizeDshRe.MatchString(text) {
+ 		return true
+ 	}
+-	// DSH Web GUI 段落指纹（见 sanitizeDshGuiRe）：跨两句匹配，单句放行，
+-	// 所以特征表里补的是段落内的品牌短语；(?i) 覆盖大小写变体。
+-	if sanitizeDshGuiRe.MatchString(text) {
++	// DSH Web GUI 段落指纹（见 sanitizeDshGuiRe）：整段匹配；段落形态漂移时
++	// 只要出现品牌短语也要进净化分支，交给 sanitizeDshGuiBrandRe 兜底断开。
++	if sanitizeDshGuiRe.MatchString(text) || sanitizeDshGuiBrandRe.MatchString(text) {
+ 		return true
+ 	}
+ 	return sanitizeBareHdrRe.MatchString(text)
+
+diff --git a/internal/upstream/sanitize_test.go b/internal/upstream/sanitize_test.go
+--- a/internal/upstream/sanitize_test.go
++++ b/internal/upstream/sanitize_test.go
+@@ -426,10 +426,10 @@
+ // TestSanitize 全族回归，方可同步更新本快照。
+ func TestSanitizeLiteralByteExact(t *testing.T) {
+ 	features := []string{
+-		"x-anthropic-billing-header", // header 键值段键名
+-		"cc_entrypoint=",             // 尾随裸键值（截断前缀即可命中）
+-		"You are Claude Code",        // 身份句（截断前缀即可命中）
+-		"Main branch (",              // 注入指令句（截断前缀即可命中）
++		"x-anthropic-billing-header",                      // header 键值段键名
++		"cc_entrypoint=",                                  // 尾随裸键值（截断前缀即可命中）
++		"You are Claude Code",                             // 身份句（截断前缀即可命中）
++		"Main branch (",                                   // 注入指令句（截断前缀即可命中）
+ 		"You are a coding agent running in the Codex CLI", // Codex instructions 首段（截断前缀即可命中）
+ 		"github.com/anthropics/",                          // 反馈句里的 Anthropic 仓库链接
+ 		"11128",                                           // 上游反探测：裸数字错误码
+@@ -511,8 +511,8 @@
+ 		"You are an assistant built on the deepseek-v4.1-flash model.",
+ 	}
+ 	for _, in := range cases {
+-		if out := sanitizeText(in); out != "You are a helpful AI assistant." {
+-			t.Errorf("DSH 句式未按整句替换: %q -> %q", in, out)
++		if out := sanitizeText(in); out != "" {
++			t.Errorf("DSH 身份句应整句删除: %q -> %q", in, out)
+ 		}
+ 	}
+ }
+@@ -521,7 +521,7 @@
+ // 大写 "AI"。若只在特征表里补小写串，hasFingerprint 会提前 return、
+ // 改写层根本不执行（上游 hub 版补丁就踩过这个坑）。
+ func TestDshFingerprintCaseInsensitive(t *testing.T) {
+-	if out := sanitizeText("YOU ARE AN AI AGENT POWERED BY DEEPSEEK HARNESS."); out != "You are a helpful AI assistant." {
++	if out := sanitizeText("YOU ARE AN AI AGENT POWERED BY DEEPSEEK HARNESS."); out != "" {
+ 		t.Errorf("大写变体未命中: %q -> %q", "YOU ARE AN AI AGENT POWERED BY DEEPSEEK HARNESS.", out)
+ 	}
+ 	if !hasFingerprint("you are an ai agent powered by x.") {
+@@ -534,8 +534,8 @@
+ func TestDshModelNameWithDotsFullyReplaced(t *testing.T) {
+ 	in := "You are a coding agent powered by the deepseek-v4.1-flash model."
+ 	out := sanitizeText(in)
+-	if strings.Contains(out, "1-flash") || strings.Contains(out, "model.") {
+-		t.Errorf("句子只替换了一半: %q -> %q", in, out)
++	if out != "" {
++		t.Errorf("整句应被删除（含自带点的模型名）: %q -> %q", in, out)
+ 	}
+ }
+ 
+@@ -549,10 +549,9 @@
+ 	if strings.Contains(out, "DeepSeek Harness") {
+ 		t.Errorf("指纹残留: %q", out)
+ 	}
+-	// 同一行后接内容时，句尾空白不能被吃掉：吃掉了两条句子会粘成
+-	// "assistant.Then answer briefly."
+-	if out2 := sanitizeText("You are an AI agent powered by DeepSeek Harness. Then answer briefly."); !strings.Contains(out2, "assistant. Then answer briefly.") {
+-		t.Errorf("句尾空白被吃掉: %q", out2)
++	// 同一行后接内容时：身份句整句删掉，后文原样留下（不留残句、不粘句）。
++	if out2 := sanitizeText("You are an AI agent powered by DeepSeek Harness. Then answer briefly."); out2 != "Then answer briefly." {
++		t.Errorf("后文应原样保留且不粘句: %q", out2)
+ 	}
+ }
+ 
+@@ -586,40 +585,43 @@
+ 	if strings.Contains(string(out), "powered by DeepSeek Harness") {
+ 		t.Errorf("PrepareBody 未净化 DSH 指纹: %s", out)
+ 	}
+-	if !strings.Contains(string(out), "helpful AI assistant") {
+-		t.Errorf("替换文本缺失: %s", out)
+-	}
+-}
+-
+-// ── issue #250：DSH 运行时上下文「Web GUI」跨句指纹 ─────────────────────
++	if strings.Contains(string(out), "helpful AI assistant") {
++		t.Errorf("不应再注入替身句: %s", out)
++	}
++	if !strings.Contains(string(out), `"content":""`) {
++		t.Errorf("system 内容应被清空: %s", out)
++	}
++}
++
++// ── issue #250：DSH 运行时上下文「Web GUI」段落 ─────────────────────────
+ //
+-// 与 #246 的身份句指纹是**两套规则**：本条必须两句连续出现才命中——
+-// 单独第一句、单独第二句都放行（各 200）；只差一个字符就失败
+-// （前缀 220 成功 / 221 失败），说明上游匹配的是跨句的连续文本。
+-// 因此不能只改一句，必须动到段落里的品牌短语才能拆开匹配。
+-const dshWebGuiBlock = `You are interacting with the user through the DeepSeek Harness Web GUI whose URL the runtime context names. When the user refers to "this page", "this GUI", or "this app" without naming another target, they mean this GUI.`
+-
+-func TestDshWebGuiBlockRewritten(t *testing.T) {
++// 上游要求两句**连续出现**才命中（单独任一 200，前缀 220 成功 / 221 失败）。
++// 本机处置与身份句那条统一：**整段删掉，不留替身** —— 参考 WorkBuddy 自己的
++// system，它整份提示词里没有任何 "You are …" 身份声明。
++const dshWebGuiBlock = `You are interacting with the user through the DeepSeek-Harness Web GUI whose URL the runtime context names.
++
++When the user refers to "this page", "this GUI", or "this app" without naming another target, they mean this GUI.`
++
++func TestDshWebGuiBlockRemoved(t *testing.T) {
+ 	out := sanitizeText(dshWebGuiBlock)
+-	if strings.Contains(out, "DeepSeek Harness Web GUI") {
+-		t.Errorf("指纹残留: %q", out)
+-	}
+-	if !strings.Contains(out, "DeepSeek-Harness Web GUI") {
+-		t.Errorf("改写文本缺失: %q", out)
+-	}
+-	// 除品牌短语外内容不得改动（这段是工具/行为契约）。
+-	if restored := strings.ReplaceAll(out, "DeepSeek-Harness Web GUI", "DeepSeek Harness Web GUI"); restored != dshWebGuiBlock {
+-		t.Errorf("段落其他内容被改动:\n 得到 %q\n 期望 %q", restored, dshWebGuiBlock)
+-	}
+-}
+-
+-// 预检必须认这段，否则 hasFingerprint 提前 return、改写层执行不到。
++	if out != "" {
++		t.Errorf("整个 Web GUI 段落应被删除: %q", out)
++	}
++}
++
++// 预检必须认这段（含品牌兜底），否则 hasFingerprint 提前 return、改写层执行不到。
+ func TestDshWebGuiFingerprintDetected(t *testing.T) {
+ 	if !hasFingerprint(dshWebGuiBlock) {
+ 		t.Error("hasFingerprint 应认得 Web GUI 段落")
+ 	}
+-	if !hasFingerprint("through the deepseek harness web gui") {
+-		t.Error("大小写变体应识别")
++	for _, in := range []string{
++		"through the DeepSeek-Harness Web GUI",
++		"through the DeepSeek-Harness Web GUI",
++		"THROUGH THE DEEPSEEK HARNESS WEB GUI",
++	} {
++		if !hasFingerprint(in) {
++			t.Errorf("品牌短语应被预检认出: %q", in)
++		}
+ 	}
+ }
+ 
+@@ -628,6 +630,18 @@
+ 	once := sanitizeText(dshWebGuiBlock)
+ 	if twice := sanitizeText(once); twice != once {
+ 		t.Errorf("非幂等: %q -> %q", once, twice)
++	}
++}
++
++// 兜底：段落形态漂移（正则没命中）时，至少把品牌短语断开，保住「不再逐字命中」。
++func TestDshWebGuiBrandFallback(t *testing.T) {
++	in := "You are interacting with the user through the DeepSeek Harness Web GUI right now."
++	out := sanitizeText(in)
++	if strings.Contains(out, "DeepSeek Harness Web GUI") {
++		t.Errorf("品牌短语未被断开: %q", out)
++	}
++	if !strings.Contains(out, "DeepSeek-Harness Web GUI") {
++		t.Errorf("兜底替换缺失: %q", out)
+ 	}
+ }
+ 
+@@ -658,10 +672,10 @@
+ 		t.Fatalf("marshal: %v", err)
+ 	}
+ 	out := PrepareBodyOpt(payload, true)
+-	if strings.Contains(string(out), "DeepSeek Harness Web GUI") {
++	if strings.Contains(string(out), "DeepSeek-Harness Web GUI") || strings.Contains(string(out), "DeepSeek Harness Web GUI") {
+ 		t.Errorf("PrepareBody 未净化 Web GUI 指纹: %s", out)
+ 	}
+-	if !strings.Contains(string(out), "DeepSeek-Harness Web GUI") {
+-		t.Errorf("替换文本缺失: %s", out)
+-	}
+-}
++	if strings.Contains(string(out), "they mean this GUI") {
++		t.Errorf("段落未被删除: %s", out)
++	}
++}
