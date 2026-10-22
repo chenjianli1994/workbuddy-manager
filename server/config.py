@@ -430,28 +430,20 @@ def _render_for(auth: dict, url: str) -> str:
         if SESSION_PLACEHOLDER in url else url
 
 
-def account_realm_is_cn(auth: dict) -> bool | None:
-    """这个账号是不是国内版：True / False / **None = 拿不到 realm 与 domain**。
-
-    只用来做「国内版固定直连」的判定。返回 None 的调用必须保持原语义 ——
-    `{'proxy': name}` 这类**只用来校验线路名**的字典没有 realm（见 accounts.py
-    的保存/导入路径），把它们当成国内版会让线路名校验被悄悄跳过。
-    """
-    if not isinstance(auth, dict):
-        return None
-    realm = str(auth.get('realm') or '').strip().lower()
-    if realm:
-        return realm != 'global'
-    domain = str(auth.get('domain') or '').strip().lower()
-    if domain:
-        return not (domain == 'workbuddy.ai' or domain.endswith('.workbuddy.ai'))
-    return None
+# 面板侧「出口线路」总开关（2026-10-23 起临时关闭，国内海外一律直连）。
+#
+# 关掉之后：签到 / 刷新 token / 扫码登录 / 余额查询这些**面板自己发往腾讯**的请求
+# 全部直连，不再经过 jp1..jp6 / sg1 / sg2。原因见 resolve_account_proxy 的说明。
+#
+# 注意**不动** `workbuddy2api/config.json` 的 `proxies` 段与 auth 文件里的 `proxy`
+# 字段 —— 那是上游自己（模型流量）的出口线路，与面板这套是两条独立的链：
+# 国际版号的模型请求直连 www.workbuddy.ai 会握手超时，删掉那份就全废了。
+ACCOUNT_PROXY_ENABLED = False
 
 
 def resolve_account_proxy(auth: dict) -> str | None:
     """这个账号这次该走哪条线路。顺序（与参考项目的语义一致）：
 
-      0. **国内版账号固定直连**（2026-10-23 起，见下）。
       1. **账号绑定的线路**（「指定代理」）—— 存在就必须可用：线路被删或地址非法时
          抛错，而不是悄悄换出口（出口被换掉在风控里是特征变化）；
          绑定的线路被**停用**同样报错，让用户明确知道「这条线暂停了」。
@@ -459,15 +451,10 @@ def resolve_account_proxy(auth: dict) -> str | None:
       3. **全局上游代理**（开启且配了地址）。
       4. 直连。
 
-    为什么国内版要固定直连：cn 号到 `copilot.tencent.com` 直连实测 ~120ms，绕出口
-    线路只会多一层故障面 —— 2026-10-23 实测 8 条线路里 jp3 TLS 握手超时、jp4 的
-    SOCKS 直接回 reply=1、jp1/jp6 握手 7~14s，而签到/刷新的 connect 超时只有 5s
-    （`tencent.py`），于是「一键签到」「刷新 token」成片失败，日志全是
-    ConnectTimeout / General SOCKS server failure。国际版没有这个余地：本机直连
-    `www.workbuddy.ai` 的 TLS 握手就是超时的，必须走绑定线路。
+    这里是**纯策略**函数：只回答「按配置该走哪条线」，不看功能开关。真正的入口是
+    `account_proxy()` —— 它在 `ACCOUNT_PROXY_ENABLED` 关闭时直接返回 None（面板侧
+    出口线路整体停用期间，签到/刷新/登录/余额一律直连）。
     """
-    if account_realm_is_cn(auth) is True:
-        return None
     bound = str(auth.get('proxy') or '').strip()
     if bound:
         # 走公开访问器（而不是自己重读文件）：既有调用点/测试按这两个函数打桩，
@@ -517,7 +504,17 @@ def global_http_proxy() -> str:
 
 
 def account_proxy(auth: dict) -> str | None:
-    """无绑定时沿用既有出口；绑定无效时拒绝发出请求（对外保持原签名）。"""
+    """无绑定时沿用既有出口；绑定无效时拒绝发出请求（对外保持原签名）。
+
+    这里是**唯一的功能开关**：`ACCOUNT_PROXY_ENABLED` 为假时一律直连，不再看绑定
+    线路、代理池、全局上游代理。2026-10-23 起临时关闭 —— 实测 8 条线路里 jp3 TLS
+    握手超时、jp4 的 SOCKS 直接回 reply=1、jp1/jp6 握手 7~14s，而签到/刷新的
+    connect 超时只有 5s（`tencent.py`），于是「一键签到」「刷新 token」成片失败，
+    日志全是 ConnectTimeout / General SOCKS server failure；cn 号直连
+    `copilot.tencent.com` 只要 ~120ms，绕线路纯属多一层故障面。
+    """
+    if not ACCOUNT_PROXY_ENABLED:
+        return None
     return resolve_account_proxy(auth)
 
 

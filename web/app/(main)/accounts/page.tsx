@@ -125,6 +125,9 @@ export default function AccountsPage() {
   const [importOpen, setImportOpen] = useState(false);
   // 上游配置里可用的命名代理线路；null = 还没取到（此时不显示「出口线路」列）
   const [proxyRoutes, setProxyRoutes] = useState<string[] | null>(null);
+  // 面板侧出口线路总开关（后端 config.ACCOUNT_PROXY_ENABLED）。为假时整列不渲染，
+  // 后端也会拒绝绑定 —— 2026-10-23 起临时关闭，全部直连。
+  const [proxyEnabled, setProxyEnabled] = useState(false);
   // 备注编辑（issue #67）：记的是**哪个账号**而不是布尔——弹窗要以该账号当前的
   // 备注为初值，否则会拿上一个账号的内容去保存。
   const [noteTarget, setNoteTarget] = useState<Account | null>(null);
@@ -947,7 +950,9 @@ export default function AccountsPage() {
   useEffect(() => {
     let active = true;
     accountApi.proxies().then((data) => {
-      if (active) setProxyRoutes(data.routes);
+      if (!active) return;
+      setProxyRoutes(data.routes);
+      setProxyEnabled(data.enabled !== false);
     }).catch((error) => { if (active) notify.err(errText(error)); });
     return () => { active = false; };
   }, []);
@@ -955,12 +960,14 @@ export default function AccountsPage() {
   /**
    * 要不要显示「线路」这一列。
    *
-   * 线路表读自**上游配置**的 `proxies`：没配过时那个下拉里只有「直连」一项 —— 对绝大
+   * ① 总开关关掉时一律不显示（后端 `ACCOUNT_PROXY_ENABLED` 为假，绑定也会被拒）——
+   * 2026-10-23 起临时关闭，国内海外都直连。
+   * ② 线路表读自**上游配置**的 `proxies`：没配过时那个下拉里只有「直连」一项 —— 对绝大
    * 多数部署那只是一列噪声，还会让人以为能选却选不动（维护者复核补）。所以两种情况
    * 才显示：有线路可选，或者确实有账号绑着线路（配置被移除后仍要看得见、改得回来）。
    */
-  const hasProxyUi = (proxyRoutes ?? []).length > 0
-    || (accounts ?? []).some((a) => a.proxy);   // accounts 可能还没取到
+  const hasProxyUi = proxyEnabled && ((proxyRoutes ?? []).length > 0
+    || (accounts ?? []).some((a) => a.proxy));   // accounts 可能还没取到
 
   function renderProxy(a: Account) {
     const direct = a.proxy === '__direct__';

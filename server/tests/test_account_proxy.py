@@ -16,6 +16,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from server import config, security
+# 这些用例覆盖的是「出口线路」策略层与绑定机制本身。功能开关自 2026-10-23 起默认
+# 关闭（面板侧全部直连，见 config.ACCOUNT_PROXY_ENABLED），这里显式打开，否则测的
+# 就不是策略了。开关关闭时的行为由 test_proxy_switch_off.py 覆盖。
+config.ACCOUNT_PROXY_ENABLED = True
 from server.routers import accounts
 from server.services import modelcatalog, renew, tencent, wb2api
 
@@ -55,7 +59,10 @@ class AccountProxyTest(unittest.TestCase):
     def test_route_list_never_exposes_proxy_urls(self):
         response = self.client.get('/api/proxies')
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {'routes': ['route-a', 'route-b'], 'default': ''})
+        # `enabled` 是面板侧出口线路总开关（config.ACCOUNT_PROXY_ENABLED）：本模块
+        # 顶层已打开它，所以这里是 True。关掉时前端靠它隐藏整列。
+        self.assertEqual(response.json(),
+                         {'routes': ['route-a', 'route-b'], 'default': '', 'enabled': True})
         self.assertNotIn('proxy.example', response.text)
 
     def test_route_list_requires_authentication(self):
@@ -166,7 +173,13 @@ class AccountProxyTest(unittest.TestCase):
                          'socks5h://user:pass@proxy.example:1080')
 
     def test_unbound_accounts_keep_existing_global_proxy_behavior(self):
-        with mock.patch.object(config, 'http_client') as client:
+        # 显式把「代理池」「全局上游代理」都关掉：本机 `data/manager.db` 里
+        # `proxy_pool.enabled` 是 true（长期运行的实例留下的真实配置），setUp 又把
+        # `proxy_routes` 打桩成 route-a/route-b，池于是会挑一条出来 —— 那样这条用例
+        # 测的就不是「什么都没配时直连」了。与本次开关无关：2026-10-23 在 HEAD 上同样红。
+        with mock.patch.object(config, 'proxy_pool_config', return_value={'enabled': False}), \
+                mock.patch.object(config, 'global_http_proxy', return_value=''), \
+                mock.patch.object(config, 'http_client') as client:
             tencent._account_http_client({})
             client.assert_called_once_with(config.TENCENT_TIMEOUT, connect=5)
 

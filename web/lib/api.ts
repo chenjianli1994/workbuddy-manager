@@ -170,7 +170,7 @@ const groupQs = (upstreamId?: number | null): string =>
   upstreamId == null ? '' : `?upstream_id=${encodeURIComponent(String(upstreamId))}`;
 
 export const accountApi = {
-  proxies: () => get<{routes: string[]; default: string}>('/api/proxies'),
+  proxies: () => get<{routes: string[]; default: string; enabled?: boolean}>('/api/proxies'),
   setProxy: (filename: string, proxy: string, upstreamId?: number | null) =>
     put<{ok: boolean; proxy: string; reload_triggered: boolean}>(
       `/api/accounts/${encodeURIComponent(filename)}/proxy` + groupQs(upstreamId), {proxy}),
