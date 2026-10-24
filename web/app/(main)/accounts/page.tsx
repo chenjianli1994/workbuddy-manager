@@ -26,6 +26,7 @@ import {
   Scale,
   FolderInput,
   TriangleAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import {useHeartbeat} from '@/lib/use-heartbeat';
 import {useAsyncAll} from '@/lib/use-async-data';
@@ -157,6 +158,8 @@ export default function AccountsPage() {
   const [groupDialogOpen, setGroupDialogOpen] = useState(false);
   const [moveTarget, setMoveTarget] = useState<Account | null>(null);
   const [checkinAllBusy, setCheckinAllBusy] = useState(false);
+  /** 登录凭证体检是否正在跑（逐个问腾讯，账号多时要几秒） */
+  const [verifyBusy, setVerifyBusy] = useState(false);
   /** 每个账号积分是实时查询还是命中缓存（含缓存已存在秒数） */
   const [creditsMeta, setCreditsMeta] = useState<Record<string, CreditsMeta>>({});
   /**
@@ -334,7 +337,55 @@ export default function AccountsPage() {
     }
   }, [reloadAll, groupId]);
 
-  /** 批量签到：逐账号记录结果 */
+  /**
+   * 登录凭证体检：逐个问腾讯「这张凭证还认不认」，结果落库后列表据此判「已掉线」。
+   *
+   * 为什么必须单独点一次：上游的 err_total 只在**发过请求之后**才累加，而被手动
+   * 停用、或刚导入还没被选中的账号一次请求都不会发 —— 它们即使已被腾讯吊销，
+   * 上游也显示零错误、看着一切正常（实测本机 4 个号就是这种形态）。
+   */
+  const verifyCreds = useCallback(async () => {
+    setVerifyBusy(true);
+    try {
+      const r = await accountApi.verifyCredentials(groupId);
+      const names = r.invalid_accounts
+        .map((x) => x.nickname || x.uid)
+        .slice(0, 6)
+        .join(t('common.listSeparator'));
+      if (r.invalid > 0) {
+        notify.warn(
+          t('accounts.verifyDoneInvalid', {invalid: r.invalid}),
+          t('accounts.verifyDoneDetail', {
+            total: r.total, ok: r.ok, invalid: r.invalid, unknown: r.unknown,
+          }) + (names ? ' ' + t('accounts.verifyInvalidNames', {names}) : ''),
+        );
+      } else if (r.unknown > 0) {
+        // 「没测准」必须与「正常」分开说：把超时说成掉线，用户会去重新扫码。
+        notify.info(
+          t('accounts.verifyDone'),
+          t('accounts.verifyDoneDetail', {
+            total: r.total, ok: r.ok, invalid: r.invalid, unknown: r.unknown,
+          }),
+        );
+      } else {
+        notify.ok(
+          t('accounts.verifyAllGood'),
+          t('accounts.verifyDoneDetail', {
+            total: r.total, ok: r.ok, invalid: r.invalid, unknown: r.unknown,
+          }),
+        );
+      }
+      await reloadAll();
+    } catch (e) {
+      notify.err(errText(e));
+    } finally {
+      setVerifyBusy(false);
+    }
+  }, [groupId, reloadAll, t]);
+
+  /**
+   * 批量签到：逐账号记录结果
+   */
   const checkinAll = useCallback(async () => {
     setCheckinAllBusy(true);
     try {
@@ -634,8 +685,35 @@ export default function AccountsPage() {
         </Badge>
       );
     }
-    if (tier === 'expired') {
-      return <Badge variant="destructive" className="rounded-full">{label}</Badge>;
+    if (tier === 'banned') {
+      // 腾讯侧封禁（11140 request illegal）：重新登录也解不开，只能换号。
+      // 原因原文一起带上，便于用户判断是封禁还是别的风控。
+      const reason = String(a.disabled_reason || '');
+      const nl = String.fromCharCode(10);
+      return (
+        <Badge
+          variant="destructive"
+          className="rounded-full"
+          title={t('accounts.badgeBannedTitle') + (reason ? nl + reason : '')}
+        >
+          {label}
+        </Badge>
+      );
+    }
+    if (tier === 'offline') {
+      // 掉线 = 登录凭证失效：上游判的 session dead（12153），或本地令牌已过期。
+      // 用橙色与「已封禁」的红区分开——这条是能救回来的。
+      const reason = String(a.disabled_reason || '');
+      const nl = String.fromCharCode(10);
+      return (
+        <Badge
+          variant="secondary"
+          className="rounded-full text-orange-600 dark:text-orange-400"
+          title={t('accounts.badgeOfflineTitle') + (reason ? nl + reason : '')}
+        >
+          {label}
+        </Badge>
+      );
     }
     // 上游状态这次没取到 —— 冷却 / 禁用 / 在不在池里**全都无从判断**。
     // 本地能确定的（令牌是否过期）已在分档里先判过，不受影响。
@@ -1395,6 +1473,19 @@ export default function AccountsPage() {
               >
                 <Upload />
                 <span className="hidden sm:inline">{t('accounts.importAccounts')}</span>
+              </Button>
+            )}
+            {isAdmin && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="rounded-full"
+                onClick={verifyCreds}
+                disabled={verifyBusy}
+                title={t('accounts.verifyTitle')}
+              >
+                <ShieldCheck className={verifyBusy ? 'animate-pulse' : ''} />
+                <span className="hidden sm:inline">{t('accounts.verifyCredentials')}</span>
               </Button>
             )}
             {isAdmin && (

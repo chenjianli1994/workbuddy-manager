@@ -313,17 +313,17 @@ export default function DashboardPage() {
   /** 可用性分档的汇总（只统计「能正常调用」的，与账号页说法一致） */
   const availability = useMemo(() => {
     const counts: Record<AvailabilityTier, number> = {
-      disabled: 0, disabledByPanel: 0, manualDisabled: 0, expired: 0, unknown: 0, cooling: 0,
-      neverSucceeded: 0, notLoaded: 0, online: 0,
+      disabled: 0, disabledByPanel: 0, manualDisabled: 0, banned: 0, offline: 0, unknown: 0,
+      cooling: 0, neverSucceeded: 0, notLoaded: 0, online: 0,
     };
     for (const a of scoped) counts[availabilityOf(a)] += 1;
     return counts;
   }, [scoped]);
 
   /**
-   * 「不可用」的账号数：未加载 / 已禁用 / 一直失败 / 冷却中——这些是**用户需要
-   * 处理**的（去上游重载、重新登录、换模型等），而不是单纯「令牌快过期」。
-   * 与快照卡片的分档同源，所以卡片提示与快照不会互相打架。
+   * 「不可用」的账号数：未加载 / 已禁用 / 已封禁 / 已掉线 / 一直失败 / 冷却中——
+   * 这些是**用户需要处理**的（去上游重载、重新登录、换号、换模型等），而不是
+   * 单纯「令牌快过期」。与快照卡片的分档同源，所以卡片提示与快照不会互相打架。
    *
    * 两类**刻意不计入**：
    *   · unknown（读不到上游）——那是我们看不到，不是账号有问题；
@@ -332,6 +332,7 @@ export default function DashboardPage() {
    *     处理完了（两种机制同属这一类，只是实现不同）。
    */
   const unusable = availability.notLoaded + availability.disabled
+    + availability.banned + availability.offline
     + availability.neverSucceeded + availability.cooling;
 
   const valid = scoped.filter((a) => !a.is_expired).length;
@@ -806,7 +807,7 @@ export default function DashboardPage() {
                     <span
                       className={
                         'min-w-0 truncate text-sm font-medium ' +
-                        (tier === 'expired' ? 'text-muted-foreground' : '')
+                        (tier === 'offline' ? 'text-muted-foreground' : '')
                       }
                     >
                       {a.nickname || a.uid}

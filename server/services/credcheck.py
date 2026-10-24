@@ -1,0 +1,122 @@
+"""登录凭证体检：把「这个号现在还能不能用」落成一条**持久事实**。
+
+为什么不能靠上游 `/status` 推：上游只在**真的发过请求**之后才累加 `err_total`，
+而被手动停用、或刚导入还没被选中的账号一次请求都不会发 —— 它已经被腾讯吊销了，
+上游那边看起来却是「零错误、从未失败、一切正常」。实测本机就有 4 个这样的号：
+`disabled=False`、`err_total` 为 0、令牌到期日还有 28 天，但它们对腾讯的每一个
+请求都回 401。
+
+唯一可靠的判据是**直接问腾讯**（复用 `tencent.probe_account`，与账号行上的
+「测试」按钮同一份实现）。那是网络调用，不可能每次打开账号页都跑几十个，
+所以结果落 `account_credentials` 表，界面据 `credential_ok === false` 判「已掉线」。
+
+三类结果必须分开，混起来会造成两种相反的事故：
+  · `ok`        —— 腾讯认了这张凭证；
+  · `invalid`   —— 腾讯**明确**拒绝（401 / 凭证无效），确认掉线，可以记录；
+  · `unknown`   —— 网络超时、代理故障、5xx —— 这**不能**记成掉线：把一次网络抖动
+                  写成「凭证失效」，用户会去重新扫码，白白丢掉还能用的号。
+"""
+from __future__ import annotations
+
+import asyncio
+from typing import Iterable
+
+from server import db
+from server.services import tencent
+
+# 并发上限：探测是到腾讯的一次轻量 GET，但本机经 TUN 出网、且面板是单进程 uvicorn，
+# 并发太高会把连接池和 TLS 握手挤在一起（实测 6 路并发时出现过 socket 超时）。
+_CONCURRENCY = 4
+
+# 腾讯**明确**拒绝这张凭证的形态。`probe_account` 把非 200 的响应体也塞进 message，
+# 401 会带着腾讯边缘节点那页 HTML（`401 Authorization Required`）。
+_INVALID_MARKERS = ('code=401', '401 unauthorized', '401 authorization required',
+                    'invalid_token', 'invalid token', 'token revoked', 'token has been revoked',
+                    '凭证已失效', 'token 已失效')
+
+
+def probe_payload(raw: dict) -> dict:
+    """从账号文件拼出探测入参。
+
+    与 `routers/accounts.py::account_test` 共用同一份口径（uid / enterpriseId /
+    domain / realm 用来复刻上游请求头，device_token 走 `X-Device-Token`）——
+    两处各拼一份的话，测试按钮说「通了」而体检说「掉线」只是时间问题。
+    """
+    acct = raw.get('account') or {}
+    auth = raw.get('auth') or {}
+    return {
+        'access_token': auth.get('accessToken', ''),
+        'uid': acct.get('uid', ''),
+        'enterprise_id': acct.get('enterpriseId', ''),
+        'domain': auth.get('domain', ''),
+        'realm': auth.get('realm'),
+        'device_token': str(raw.get('device_token') or ''),
+        'proxy': str(raw.get('proxy') or ''),
+    }
+
+
+def classify(ok: bool, message: str) -> str:
+    """把探测结果归成 `ok` / `invalid` / `unknown`。
+
+    只有**明确**的凭证拒绝才算 `invalid`；其余失败一律 `unknown`（见模块注释）。
+    """
+    if ok:
+        return 'ok'
+    low = str(message or '').lower()
+    if any(marker in low for marker in _INVALID_MARKERS):
+        return 'invalid'
+    return 'unknown'
+
+
+async def _one(sem: asyncio.Semaphore, entry: dict) -> dict:
+    raw = entry['raw']
+    uid = str((raw.get('account') or {}).get('uid') or '')
+    nickname = str((raw.get('account') or {}).get('nickname') or '')
+    async with sem:
+        try:
+            ok, message = await tencent.probe_account(probe_payload(raw))
+        except Exception as exc:  # noqa: BLE001 —— 探测失败不能中断整批
+            ok, message = False, f'{type(exc).__name__}: {exc}'
+    status = classify(ok, message)
+    return {
+        'file': entry.get('file', ''),
+        'uid': uid,
+        'nickname': nickname,
+        'status': status,
+        'message': '' if status == 'ok' else str(message or '')[:300],
+    }
+
+
+async def verify(entries: Iterable[dict], concurrency: int = _CONCURRENCY) -> list[dict]:
+    """并发探测一批账号，并把**确定性**结果写进 `account_credentials`。
+
+    `entries` 每项形如 `{'file': 'workbuddy-xxx.json', 'raw': {...上游账号文件...}}`。
+    返回逐账号结果（含 `unknown`），调用方据此报「成功 N / 掉线 M / 没测准 K」。
+    """
+    sem = asyncio.Semaphore(max(1, concurrency))
+    results = await asyncio.gather(*(_one(sem, e) for e in entries))
+    for r in results:
+        if not r['uid'] or r['status'] == 'unknown':
+            continue
+        db.set_account_credential(r['uid'], r['status'] == 'ok', r['message'])
+    return list(results)
+
+
+def summarize(results: list[dict]) -> dict:
+    """统计一次体检：掉线 / 正常 / 没测准各多少，掉线的逐条列名。"""
+    invalid = [r for r in results if r['status'] == 'invalid']
+    unknown = [r for r in results if r['status'] == 'unknown']
+    return {
+        'total': len(results),
+        'ok': sum(1 for r in results if r['status'] == 'ok'),
+        'invalid': len(invalid),
+        'unknown': len(unknown),
+        'invalid_accounts': [
+            {'file': r['file'], 'uid': r['uid'], 'nickname': r['nickname'], 'message': r['message']}
+            for r in invalid
+        ],
+        'unknown_accounts': [
+            {'file': r['file'], 'uid': r['uid'], 'nickname': r['nickname'], 'message': r['message']}
+            for r in unknown
+        ],
+    }

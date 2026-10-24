@@ -30,6 +30,20 @@ export interface Account {
   disabled?: boolean | null;
   /** 被上游禁用时的原因（如 11140 request illegal 需重新登录）；空串表示未给出 */
   disabled_reason?: string | null;
+  /**
+   * 登录凭证体检结果（`POST /api/accounts/verify-credentials` 探测腾讯得到的结论）。
+   *
+   * `false` = 腾讯**明确**拒绝了这张凭证（401），即「已掉线」；
+   * `true` = 上次探测时腾讯认它；`null` / 缺省 = 还没测过 —— 没测过不能当成掉线。
+   *
+   * 为什么不能只看上游：上游的 err_total 只在**发过请求之后**才累加，被手动停用
+   * 或刚导入的账号一次请求都不发，即使凭证已被吊销也显示零错误。
+   */
+  credential_ok?: boolean | null;
+  /** 上次体检时刻（epoch 秒）；null = 没测过 */
+  credential_checked_at?: number | null;
+  /** 体检失败时的原文（腾讯的 401 响应片段）；正常时为空串 */
+  credential_error?: string;
   in_flight?: number | null;
   cooling?: boolean | null;
   /** 冷却剩余秒数（上游权威值：可能是上游明说的重置时刻，也可能是有界退避）；null = 未在冷却 */

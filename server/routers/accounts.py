@@ -17,8 +17,8 @@ from fastapi.responses import StreamingResponse
 from .. import config, db, security, upstreamsvc
 from ..iputil import client_ip
 from ..services import (
-    acctimport, credits as creditsvc, dailyplan, modelcatalog, reload, renew, tasklog, taskrun,
-    tencent, wb2api,
+    acctimport, credcheck, credits as creditsvc, dailyplan, modelcatalog, reload, renew, tasklog,
+    taskrun, tencent, wb2api,
 )
 from ..services.realm import realm_of, supports_checkin
 
@@ -482,6 +482,10 @@ async def list_accounts(upstream_id: int | None = Query(None),
     # 备注随列表一次带回（issue #67）：按 uid 取，没有备注的账号给空串而不是缺字段
     # —— 前端两处视图（手机卡片 / 桌面表格）都直接读它，缺字段会多一处判空。
     notes = db.account_notes()
+    # 登录凭证体检结果（见 services/credcheck）：只有「上次问过腾讯」的账号才有
+    # 这条记录，没测过的给 null —— 「没测过」与「测过且正常」不能都写成 false，
+    # 否则界面会把从没体检过的号标成掉线。
+    creds = db.account_credentials()
     # 今日签到状态随列表一次带回（和备注同一个理由：两处视图都直接读它）。
     # 数据源是本端签到记录 —— 腾讯对「今天已签过」回 10001 且我们照记，
     # 所以「本端签过」与「今天已签到」在这里是同一件事。上游自动签到不产
@@ -519,6 +523,10 @@ async def list_accounts(upstream_id: int | None = Query(None),
         # 最前面，而事实是我们**不知道**它什么时候被调用过（可能是 90 天前的
         # 日志已被清理）。前端据此把这批账号排到最后并显示「—」。
         a['last_called'] = last_called_by_uid.get(uid[:8])
+        cred = creds.get(uid)
+        a['credential_ok'] = None if cred is None else bool(cred['ok'])
+        a['credential_checked_at'] = None if cred is None else int(cred['checked_at'])
+        a['credential_error'] = '' if cred is None else str(cred.get('error') or '')
     synced = sum(1 for a in accounts if a.get('credits') is not None)
     return {
         'total': len(accounts),
@@ -1768,20 +1776,46 @@ def upstream_logs(limit: int = 200, user: dict = Depends(security.current_user))
 async def account_test(filename: str, upstream_id: int | None = Query(None),
                        user: dict = Depends(security.require_admin)) -> dict:
     raw = _load(filename, _require_dir(_group(upstream_id)))
-    acct = raw.get('account') or {}
-    auth = raw.get('auth') or {}
     # 探测需要 uid / enterpriseId / domain 以复刻上游请求头，
-    # device_token 用于 X-Device-Token（上游 chat 域同样注入）
-    ok, message = await tencent.probe_account({
-        'access_token': auth.get('accessToken', ''),
-        'uid': acct.get('uid', ''),
-        'enterprise_id': acct.get('enterpriseId', ''),
-        'domain': auth.get('domain', ''),
-        'realm': auth.get('realm'),
-        'device_token': str(raw.get('device_token') or ''),
-        'proxy': str(raw.get('proxy') or ''),
-    })
-    return {'ok': ok, 'message': message}
+    # device_token 用于 X-Device-Token（上游 chat 域同样注入）。
+    # 入参口径与「校验凭证」批量端点共用 `credcheck.probe_payload`：两处各拼一份，
+    # 「测试」说通了而「校验凭证」说掉线只是时间问题。
+    ok, message = await tencent.probe_account(credcheck.probe_payload(raw))
+    # 顺手落库：手动测一次就等于替这个号做了一次体检，界面上的「已掉线」据此更新。
+    # 只记**确定**的结果 —— 超时/代理故障不算掉线（见 credcheck 模块注释）。
+    status = credcheck.classify(ok, message)
+    uid = str((raw.get('account') or {}).get('uid') or '')
+    if uid and status != 'unknown':
+        db.set_account_credential(uid, status == 'ok', '' if ok else str(message)[:300])
+    return {'ok': ok, 'message': message, 'credential': status}
+
+
+@router.post('/accounts/verify-credentials')
+async def verify_credentials(upstream_id: int | None = Query(None),
+                             user: dict = Depends(security.require_admin)) -> dict:
+    """逐个问腾讯「这张登录凭证还认不认」，结果落库供列表判「已掉线」。
+
+    存在的理由见 `services/credcheck` 的模块注释：上游的 `err_total` 只能反映
+    「发过请求之后的结果」，而手动停用 / 刚导入的账号一次请求都不会发，它们即使
+    已被吊销，上游也显示零错误。面板这边只有直接探测才能看见。
+
+    返回逐项统计：`ok` 正常、`invalid` 确认掉线（凭证被拒）、`unknown` 没测准
+    （超时/代理故障，**不会**被记成掉线）。
+    """
+    group = _group(upstream_id)
+    base_dir = _require_dir(group)
+    entries = []
+    for a in wb2api.list_auth_accounts(base_dir):
+        name = str(a.get('file') or '')
+        if not name:
+            continue
+        try:
+            raw = _load(name, base_dir)
+        except HTTPException:
+            continue  # 读不出来的文件交给列表去报「文件有问题」，这里只做体检
+        entries.append({'file': name, 'raw': raw})
+    results = await credcheck.verify(entries)
+    return credcheck.summarize(results)
 
 
 async def _refresh_one_token(filename: str, base_dir: Path) -> dict:
@@ -2257,12 +2291,22 @@ async def account_set_note(
 async def account_delete(filename: str, upstream_id: int | None = Query(None),
                          user: dict = Depends(security.require_session_admin)) -> dict:
     group = _group(upstream_id)
+    base_dir = _require_dir(group)
+    # 先取出 uid：体检结果是按 uid 存的，文件删掉之后就再也对不上号了。
+    # 读不出来不算错（文件本来就可能是坏的），交给 delete_auth_account 去判定。
+    uid = ''
     try:
-        removed = wb2api.delete_auth_account(filename, _require_dir(group))
+        uid = str(((_load(filename, base_dir).get('account') or {})).get('uid') or '')
+    except HTTPException:
+        uid = ''
+    try:
+        removed = wb2api.delete_auth_account(filename, base_dir)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not removed:
         raise HTTPException(status_code=404, detail='账号文件不存在')
+    if uid:
+        db.delete_account_credential(uid)
     reload.request_restart(upstream=_reload_target(group))
     return {'success': True}
 

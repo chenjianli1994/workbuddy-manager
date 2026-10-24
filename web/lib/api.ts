@@ -188,6 +188,22 @@ export const accountApi = {
   list: (upstreamId?: number | null) =>
     get<AccountsResponse>('/api/accounts',
                           upstreamId == null ? undefined : {upstream_id: upstreamId}),
+  /**
+   * 逐个问腾讯「这张登录凭证还认不认」，结果落库 —— 列表里的「已掉线」据此判定。
+   *
+   * 为什么需要单独跑一次：上游的 `err_total` 只反映「**发过请求之后**」的结果，
+   * 而被手动停用、或刚导入还没被选中的账号一次请求都不会发。它们即使已被腾讯
+   * 吊销，上游那边也是零错误、看着完全正常（实测本机就有 4 个这样的号）。
+   */
+  verifyCredentials: (upstreamId?: number | null) =>
+    post<{
+      total: number;
+      ok: number;
+      invalid: number;
+      unknown: number;
+      invalid_accounts: Array<{file: string; uid: string; nickname: string; message: string}>;
+      unknown_accounts: Array<{file: string; uid: string; nickname: string; message: string}>;
+    }>('/api/accounts/verify-credentials' + groupQs(upstreamId), {}),
   exportZip: async (upstreamId?: number | null) => {
     const response = await http.get<Blob>('/api/accounts/export' + groupQs(upstreamId), {
       responseType: 'blob',

@@ -238,6 +238,19 @@ CREATE TABLE IF NOT EXISTS account_notes (
   updated_at INTEGER NOT NULL
 );
 
+-- 登录凭证体检结果（按 uid）。
+--
+-- 为什么要单独存：上游只在**真的发过请求**之后才累加 err_total，而被手动停用、
+-- 或刚导入还没被选中的账号一次请求都不会发——它已经被腾讯吊销了，上游看起来
+-- 却是零错误、一切正常。唯一可靠的判据是直接问腾讯（`services/credcheck`），
+-- 而那是网络调用，不可能每次打开账号页都跑 40 次，所以结果必须落盘。
+CREATE TABLE IF NOT EXISTS account_credentials (
+  uid        TEXT PRIMARY KEY,
+  ok         INTEGER NOT NULL,
+  error      TEXT NOT NULL DEFAULT '',
+  checked_at INTEGER NOT NULL
+);
+
 -- 签到 / 保活结果记录。上游只在失败时打日志、成功静默，
 -- 因此本表用于留下我们自己触发的签到结果，便于事后追溯。
 CREATE TABLE IF NOT EXISTS checkin_logs (
@@ -840,6 +853,39 @@ def delete_account_note(uid: str) -> None:
 def account_notes() -> dict[str, str]:
     """全部备注 {uid: note}。账号列表一次取回，避免按账号逐条查。"""
     return {str(r['uid']): str(r['note']) for r in query('SELECT uid, note FROM account_notes')}
+
+
+# ── 登录凭证体检（按 uid）────────────────────────────────
+#
+# 存的是「上一次问腾讯的结果」，不是一个推导出来的状态：`ok=0` 意味着上次探测
+# 明确拿到 401（凭证已被吊销/过期），`ok=1` 意味着那次腾讯认了它。
+def set_account_credential(uid: str, ok: bool, error: str = '') -> None:
+    execute(
+        'INSERT INTO account_credentials(uid, ok, error, checked_at) VALUES(?, ?, ?, ?) '
+        'ON CONFLICT(uid) DO UPDATE SET ok = excluded.ok, error = excluded.error, '
+        'checked_at = excluded.checked_at',
+        (str(uid), 1 if ok else 0, str(error or ''), int(time.time())),
+    )
+
+
+def delete_account_credential(uid: str) -> None:
+    execute('DELETE FROM account_credentials WHERE uid = ?', (str(uid),))
+
+
+def account_credentials() -> dict[str, dict]:
+    """全部体检结果 {uid: {ok, error, checked_at}}。账号列表一次取回。
+
+    `ok` 转成 bool 再交出去：SQLite 没有布尔类型，前端拿到 0/1 会写出
+    `credential_ok === false` 这种永远不成立的判断。
+    """
+    return {
+        str(r['uid']): {
+            'ok': bool(r['ok']),
+            'error': str(r['error'] or ''),
+            'checked_at': int(r['checked_at']),
+        }
+        for r in query('SELECT uid, ok, error, checked_at FROM account_credentials')
+    }
 
 
 def set_setting(key: str, value: Any) -> None:

@@ -28,7 +28,9 @@ import {
   accountKey,
   availabilityGroup,
   availabilityGroupLabelKey,
+  availabilityLabelKey,
   availabilityOf,
+  availabilityTitleKey,
   degradedCount,
   interleave,
   mergePoolStatus,
@@ -254,6 +256,60 @@ check(
   {total: 0, healthy: 0, cooling: 0, disabled: 0, known: false, globalOnly: false},
 );
 
+/* ── 封禁 / 掉线 / 已禁用 三者不能混淆 ────────────────────────────
+ *
+ * 上游只把两类「不是用户点的」禁用写进 `disabled_reason`（`internal/server/handler.go`）：
+ *   11140 request illegal → 腾讯侧封禁，重新登录解不开，只能换号
+ *   12153 session dead    → 登录凭证失效，重新扫码登录就能救回来
+ * 这两条的**处置完全相反**，混成一条「已禁用」会让用户去修一个修不好的号，
+ * 或者白白丢掉一个还能救回来的号。
+ */
+console.log('状态分档：封禁 / 掉线 / 已禁用 三者不能混淆');
+const banReason = 'account banned by upstream (11140 request illegal), re-login required';
+const deadReason = '12153 session dead';
+check(
+  '11140 request illegal → 已封禁',
+  availabilityOf(acct('a.json', 'u1', {disabled: true, disabled_reason: banReason})),
+  'banned',
+);
+check(
+  '12153 session dead → 已掉线',
+  availabilityOf(acct('a.json', 'u1', {disabled: true, disabled_reason: deadReason})),
+  'offline',
+);
+check(
+  '本地令牌过期（上游还没禁用它）→ 已掉线',
+  availabilityOf(acct('a.json', 'u1', {is_expired: true})),
+  'offline',
+);
+check(
+  '其它禁用原因 → 已禁用（不许被误判成封禁或掉线）',
+  availabilityOf(acct('a.json', 'u1', {disabled: true, disabled_reason: '连续失败 5 次'})),
+  'disabled',
+);
+check(
+  '用户自己停用优先于任何禁用原因（不许把用户的选择说成故障）',
+  availabilityOf(
+    acct('a.json', 'u1', {manual_disabled: true, disabled: true, disabled_reason: deadReason}),
+  ),
+  'manualDisabled',
+);
+check(
+  '正常账号仍是在线',
+  availabilityOf({...acct('a.json', 'u1'), in_pool: true}),
+  'online',
+);
+check(
+  '封禁与掉线的文案键各自独立（不许共用一条）',
+  [availabilityLabelKey('banned'), availabilityLabelKey('offline'), availabilityLabelKey('disabled')],
+  ['accounts.badgeBanned', 'accounts.badgeOffline', 'accounts.badgeDisabled'],
+);
+check(
+  '封禁与掉线都有解释性提示（告诉用户下一步该做什么）',
+  [availabilityTitleKey('banned'), availabilityTitleKey('offline')],
+  ['accounts.badgeBannedTitle', 'accounts.badgeOfflineTitle'],
+);
+
 /* ── 4 组展示语义（P1-3） ────────────────────────────────────────
  *
  * 收敛本身是「给人看的」：9 档的差别对排查单个账号有用，对「这一池子有没有问题」
@@ -268,7 +324,8 @@ const ALL_TIERS = [
   'disabled',
   'disabledByPanel',
   'manualDisabled',
-  'expired',
+  'banned',
+  'offline',
   'unknown',
   'cooling',
   'neverSucceeded',
@@ -277,7 +334,7 @@ const ALL_TIERS = [
 ];
 
 check(
-  '9 个细分档全部归到 4 组里（没有漏掉的档位）',
+  '10 个细分档全部归到 4 组里（没有漏掉的档位）',
   ALL_TIERS.filter((t) => !AVAILABILITY_GROUPS.includes(availabilityGroup(t))),
   [],
 );
@@ -296,15 +353,16 @@ check(
   ['stopped', 'stopped'],
 );
 check(
-  '上游硬禁用 / 过期 / 一直失败 / 不在池里 / 状态未知 → 需处理',
+  '上游硬禁用 / 封禁 / 掉线 / 一直失败 / 不在池里 / 状态未知 → 需处理',
   [
     availabilityGroup('disabled'),
-    availabilityGroup('expired'),
+    availabilityGroup('banned'),
+    availabilityGroup('offline'),
     availabilityGroup('neverSucceeded'),
     availabilityGroup('notLoaded'),
     availabilityGroup('unknown'),
   ],
-  Array(5).fill('attention'),
+  Array(6).fill('attention'),
 );
 check(
   '4 组的文案键是字面量（可检索），且与组名一一对应',

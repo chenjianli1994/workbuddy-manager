@@ -39,7 +39,10 @@ export type AvailabilityTier =
   | 'disabledByPanel'
   /** 上游手动停用位（issue #45）：还在池里、任务照常，只是不被选中转发 */
   | 'manualDisabled'
-  | 'expired'
+  /** 腾讯侧封禁（上游写 11140 request illegal）：重新登录也解不开，只能换号 */
+  | 'banned'
+  /** 登录凭证失效：本地令牌已过期，或上游因 12153 连续失效把账号判成 session dead */
+  | 'offline'
   /** 本次读不到上游状态，运行时字段全部未知（`upstream.connected !== true`） */
   | 'unknown'
   | 'cooling'
@@ -186,7 +189,8 @@ export function availabilityGroup(tier: AvailabilityTier): AvailabilityGroup {
     case 'manualDisabled':
       return 'stopped';
     case 'disabled':
-    case 'expired':
+    case 'banned':
+    case 'offline':
     case 'neverSucceeded':
     case 'notLoaded':
     case 'unknown':
@@ -219,12 +223,27 @@ export function availabilityOf(a: Account): AvailabilityTier {
   // 若不先判就会落到 notLoaded，显示成「未加载 / 账号文件可能有问题」——
   // 而它其实是用户自己刚点的「停用」，看着像故障（实测会在界面上造成这种误导）。
   if (a.disabled_by_panel) return 'disabledByPanel';
+  // 体检确认「腾讯不认这张凭证」要排在最前面：这个号当下**确实用不了**，而它
+  // 往往同时还挂着你自己的「停用」开关 —— 先判停用就会显示「已停用」，用户以为
+  // 打开开关就能用，实际每次请求都 401（实测本机 4 个号就是这种形态）。
+  if (a.credential_ok === false) return 'offline';
   // 上游的手动停用位（issue #45）。也先于 disabled/cooling 判定：它是运维的
   // 明确意图，与上面那条同源（都是「我主动摘的」），只是机制不同——这条账号
   // **还在池里**，签到与保活照常，所以文案必须与改名那条区分开。
   if (a.manual_disabled === true) return 'manualDisabled';
-  if (a.disabled === true) return 'disabled';
-  if (a.is_expired) return 'expired';
+  // 上游把两类「不是用户点的」禁用写在 disabled_reason 里，是两个完全不同的处置：
+  //   11140 request illegal → 腾讯侧封禁，重新登录也没用，只能换号 → 已封禁
+  //   12153 session dead    → 登录凭证失效，重新扫码登录即可救回 → 已掉线
+  // 这两条必须**先于** generic disabled 判，否则会被同一条「已禁用」盖掉，用户
+  // 不知道该换号还是该重新登录（实测这两种情况的处置完全不同）。
+  if (a.disabled === true) {
+    const reason = String(a.disabled_reason || '');
+    if (/11140|banned/i.test(reason)) return 'banned';
+    if (/12153|session dead/i.test(reason)) return 'offline';
+    return 'disabled';
+  }
+  // 本地就能判的「掉线」：Token 已过期（还没被上游选中，所以上游状态是干净的）
+  if (a.is_expired) return 'offline';
   // 「看不到上游」必须早于「不在池里」：否则会把正常账号说成文件损坏
   if (a.poolUnknown) return 'unknown';
   if (a.cooling) return 'cooling';
@@ -246,17 +265,15 @@ export function availabilityOf(a: Account): AvailabilityTier {
 export function availabilityLabelKey(tier: AvailabilityTier, a?: Account): string {
   switch (tier) {
     case 'disabled':
-      // 上游对 11140（request illegal）是硬禁用、到期也不自愈，必须重新登录；
-      // 只说「已禁用」会让人干等。
-      return /11140|request illegal/i.test(String(a?.disabled_reason || ''))
-        ? 'accounts.badgeDisabledRelogin'
-        : 'accounts.badgeDisabled';
+      return 'accounts.badgeDisabled';
+    case 'banned':
+      return 'accounts.badgeBanned';
+    case 'offline':
+      return 'accounts.badgeOffline';
     case 'disabledByPanel':
       return 'accounts.badgeDisabledByPanel';
     case 'manualDisabled':
       return 'accounts.badgeManualDisabled';
-    case 'expired':
-      return 'accounts.badgeExpired';
     case 'unknown':
       return 'accounts.badgeUnknown';
     case 'cooling':
@@ -293,6 +310,13 @@ export function availabilityTitleKey(tier: AvailabilityTier): string | null {
     // 的 revive 端点）——这一点以前不成立，所以老提示只能写「重新登录」。
     case 'disabled':
       return 'accounts.badgeDisabledTitle';
+    // 封禁与掉线的处置完全相反，提示必须各给一条**下一步**：
+    //   封禁 → 重新登录也没用，只能换号（或换企业）
+    //   掉线 → 点「刷新令牌」或重新扫码登录就能救回来
+    case 'banned':
+      return 'accounts.badgeBannedTitle';
+    case 'offline':
+      return 'accounts.badgeOfflineTitle';
     default:
       return null;
   }
@@ -302,8 +326,12 @@ export function availabilityTitleKey(tier: AvailabilityTier): string | null {
 export function availabilityClass(tier: AvailabilityTier): string {
   switch (tier) {
     case 'disabled':
-    case 'expired':
       return 'text-red-600 dark:text-red-400';
+    // 封禁是腾讯侧判死，红；掉线只是凭证过期、重新登录可救，用橙区分开。
+    case 'banned':
+      return 'text-red-600 dark:text-red-400';
+    case 'offline':
+      return 'text-orange-600 dark:text-orange-400';
     // 主动停用是**用户自己的选择**，用中性灰而不是告警红——
     // 它不是故障，标红会让人以为出了问题。
     case 'disabledByPanel':
