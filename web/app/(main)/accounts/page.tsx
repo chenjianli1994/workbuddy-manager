@@ -56,6 +56,7 @@ import {
   lastCalledOf,
   matchesQuery,
   paginate,
+  schedulingOn,
   selectAccounts,
   type GroupFilter,
   type SortKey,
@@ -1125,7 +1126,8 @@ export default function AccountsPage() {
     // 「不接活」的成因。不把它算进来的话，被禁用的号会显示成「开」，点一下只是
     // 再叠一层 manual_disabled（越弄越糟），而真正需要的「启用」根本没有入口。
     const autoDisabled = a.disabled === true;
-    const on = !(renamed || viaBit || autoDisabled);
+    // 判据只此一份（列表排序共用同一个函数），见 lib/account-list.ts 的 schedulingOn
+    const on = schedulingOn(a);
     return (
       <Switch
         checked={on}

@@ -85,7 +85,62 @@ export function lastCalledOf(a: Account): number | null {
 }
 
 /**
+ * 这个账号是否「参与调度」（账号页那个开关是否处于开启态）。
+ *
+ * 三种「不接活」的成因必须都算进来，少算一种就会把停用的号排到在跑的号前面：
+ *   · `disabled_by_panel`：改名停用（把文件改成 `.disabled`，回退路径）；
+ *   · `manual_disabled`：上游状态位停用；
+ *   · `disabled`：上游系统自动禁用（12153 连败 / 11140 被封，issue #115）。
+ *
+ * 放在这个模块是为了**只有一份实现**：`selectAccounts` 的排序与账号页那个开关
+ * 都用它，否则「界面显示开着的号却被排到了停用区」这类错会重演。
+ */
+export function schedulingOn(a: Account): boolean {
+  return !(a.disabled_by_panel === true || a.manual_disabled === true || a.disabled === true);
+}
+
+/** 按排序键给出比较器；`default` 不走这里（保持后端顺序） */
+function comparatorFor(
+  sort: Exclude<SortKey, 'default'>,
+  deps: SelectDeps,
+): (a: Account, b: Account) => number {
+  if (sort === 'remain') return (a, b) => a.remain_seconds - b.remain_seconds;
+
+  // 最近被调用过的在前（**降序**：大的时间戳在前）。
+  // 没有记录的排最后 —— 那不是「很久以前调用过」，而是我们不知道（日志只留 90 天）。
+  // 用 0 冒充会让它们排到最前面，看着像刚刚才被调用过，与事实相反。
+  if (sort === 'recent') {
+    return (a, b) => {
+      const ta = lastCalledOf(a);
+      const tb = lastCalledOf(b);
+      if (ta === null && tb === null) return 0;
+      if (ta === null) return 1;
+      if (tb === null) return -1;
+      return tb - ta;
+    };
+  }
+
+  // 积分少的在前。**没有积分数据的排最后**——那不是 0 分，不能当成「余额耗尽」
+  // 混进最前面（与模型中心按倍率排序同一口径）。
+  return (a, b) => {
+    const ca = deps.creditOf(a);
+    const cb = deps.creditOf(b);
+    if (ca === null && cb === null) return 0;
+    if (ca === null) return 1;
+    if (cb === null) return -1;
+    return ca - cb;
+  };
+}
+
+/**
  * 筛选 + 排序。**不**分页（分页交给 `paginate`，两者的测试才好分开写）。
+ *
+ * 排序有两层，**先分「是否参与调度」再按排序键**：启用调度的账号永远排在前面，
+ * 停用的排在后面，两层内部再各自按选中的排序键排。理由是不这么分的话，一个
+ * 停用了两个月、但令牌恰好快过期的号会占住第一行——那行点开也接不了活。
+ *
+ * 实现上是**先稳定分区再在分区内排序**，而不是把两件事塞进同一个比较器：分区内
+ * 保持后端给的原始顺序，「默认顺序」那一档的语义才没被改掉。
  *
  * 排序的稳定性依赖 `Array.prototype.sort` 的稳定实现（ES2019 起规范要求）：
  * 键值相同的账号保持后端给的顺序，所以同一批数据每次渲染的顺序都一样，
@@ -100,36 +155,13 @@ export function selectAccounts(
     (a) =>
       (query.group === 'all' || deps.groupOf(a) === query.group) && matchesQuery(a, query.q),
   );
-  if (query.sort === 'default') return rows;
 
-  if (query.sort === 'remain') {
-    return [...rows].sort((a, b) => a.remain_seconds - b.remain_seconds);
-  }
+  const on = rows.filter((a) => schedulingOn(a));
+  const off = rows.filter((a) => !schedulingOn(a));
+  if (query.sort === 'default') return [...on, ...off];
 
-  // 最近被调用过的在前（**降序**：大的时间戳在前）。
-  // 没有记录的排最后 —— 那不是「很久以前调用过」，而是我们不知道（日志只留 90 天）。
-  // 用 0 冒充会让它们排到最前面，看着像刚刚才被调用过，与事实相反。
-  if (query.sort === 'recent') {
-    return [...rows].sort((a, b) => {
-      const ta = lastCalledOf(a);
-      const tb = lastCalledOf(b);
-      if (ta === null && tb === null) return 0;
-      if (ta === null) return 1;
-      if (tb === null) return -1;
-      return tb - ta;
-    });
-  }
-
-  // 积分少的在前。**没有积分数据的排最后**——那不是 0 分，不能当成「余额耗尽」
-  // 混进最前面（与模型中心按倍率排序同一口径）。
-  return [...rows].sort((a, b) => {
-    const ca = deps.creditOf(a);
-    const cb = deps.creditOf(b);
-    if (ca === null && cb === null) return 0;
-    if (ca === null) return 1;
-    if (cb === null) return -1;
-    return ca - cb;
-  });
+  const cmp = comparatorFor(query.sort, deps);
+  return [...on.sort(cmp), ...off.sort(cmp)];
 }
 
 /** 各状态组（外加 `all`）的条数，给筛选按钮上的数字用 */

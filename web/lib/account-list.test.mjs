@@ -26,6 +26,7 @@ import {
   lastCalledOf,
   matchesQuery,
   paginate,
+  schedulingOn,
   selectAccounts,
 } from './account-list.ts';
 
@@ -207,6 +208,82 @@ check(
 const before = files(pool);
 selectAccounts(pool, {q: '', group: 'all', sort: 'remain'}, deps);
 check('排序不改动入参数组', files(pool), before);
+
+/* ── selectAccounts：参与调度的永远排在前面（两层排序） ───────── */
+
+// 一个停用了两个月、但令牌快过期的号不该占住第一行：那行点开也接不了活。
+const mixed = [
+  acct('off-soon', {remain_seconds: 10, manual_disabled: true}),
+  acct('on-late', {remain_seconds: 900}),
+  acct('off-late', {remain_seconds: 950, disabled: true}),
+  acct('on-soon', {remain_seconds: 100}),
+];
+const orderBy = (rows, sort) =>
+  files(selectAccounts(rows, {q: '', group: 'all', sort}, deps));
+
+check(
+  '启用调度的排在前面，停用的排后面（再各自按有效期升序）',
+  orderBy(mixed, 'remain'),
+  ['on-soon', 'on-late', 'off-soon', 'off-late'],
+);
+check(
+  '默认顺序这一档也分区：启用在前，分区内保持后端顺序',
+  orderBy(mixed, 'default'),
+  ['on-late', 'on-soon', 'off-soon', 'off-late'],
+);
+check(
+  '三种停用成因都算「没启用」：改名停用 / 上游状态位 / 系统自动禁用',
+  orderBy(
+    [
+      acct('renamed', {disabled_by_panel: true, remain_seconds: 1}),
+      acct('bit', {manual_disabled: true, remain_seconds: 2}),
+      acct('auto', {disabled: true, remain_seconds: 3}),
+      acct('live', {remain_seconds: 999}),
+    ],
+    'remain',
+  ),
+  ['live', 'renamed', 'bit', 'auto'],
+);
+check(
+  '停用的号之间仍按选中的排序键排（不是固定顺序）',
+  orderBy(
+    [
+      acct('off-a', {manual_disabled: true, remain_seconds: 50}),
+      acct('off-b', {manual_disabled: true, remain_seconds: 5}),
+    ],
+    'remain',
+  ),
+  ['off-b', 'off-a'],
+);
+check(
+  '全都没启用时不影响各自排序',
+  orderBy(
+    [acct('p', {disabled: true, remain_seconds: 30}), acct('q', {disabled: true, remain_seconds: 9})],
+    'remain',
+  ),
+  ['q', 'p'],
+);
+check(
+  'schedulingOn：只有三种停用信号都缺席才算启用',
+  [
+    schedulingOn(acct('a')),
+    schedulingOn(acct('b', {disabled_by_panel: true})),
+    schedulingOn(acct('c', {manual_disabled: true})),
+    schedulingOn(acct('d', {disabled: true})),
+    schedulingOn(acct('e', {disabled: false, manual_disabled: false})),
+  ],
+  [true, false, false, false, true],
+);
+check(
+  '两层排序也不改动入参数组',
+  (() => {
+    const src = [acct('s1', {manual_disabled: true}), acct('s2', {})];
+    const snapshot = files(src);
+    selectAccounts(src, {q: '', group: 'all', sort: 'remain'}, deps);
+    return files(src);
+  })(),
+  ['s1', 's2'],
+);
 
 /* ── groupCounts ─────────────────────────────────────────────── */
 
