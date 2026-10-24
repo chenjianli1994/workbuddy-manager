@@ -118,6 +118,16 @@ const PAGE_SIZE = 20;
  */
 const groupOf = (a: Account) => availabilityGroup(availabilityOf(a));
 
+/**
+ * 列表默认排序。
+ *
+ * 默认看「积分快到期的在前」：账号最常要处置的两件事是「令牌要过期」和「积分要作废」，
+ * 而后者更急——令牌每天保活会自动续，积分到点直接没。默认档决定了一打开页面
+ * 第一眼看到哪几个号，所以选它。抽成常量是为了让「初始值」与「清空筛选后回到哪一档」
+ * 用同一个值，两处各写一份迟早会漂。
+ */
+const DEFAULT_SORT: SortKey = 'expiring';
+
 export default function AccountsPage() {
   const {realm, label: realmName} = useRealm();
   const t = useT();
@@ -149,7 +159,7 @@ export default function AccountsPage() {
   const [statusGroup, setStatusGroup] = useState<GroupFilter>('all');
   // 默认按「最近被调用过的在前」：这一列回答的是「谁在扛流量、谁已经歇了」，
   // 也是打开页面时最想先看到的。想回到后端原序，下拉里切「默认顺序」即可。
-  const [sort, setSort] = useState<SortKey>('recent');
+  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [page, setPage] = useState(1);
   /**
    * 账号分组（多账号池）：一个分组 = 一套上游实例（账号池）。
@@ -538,7 +548,7 @@ export default function AccountsPage() {
   function clearListFilters() {
     setQ('');
     setStatusGroup('all');
-    setSort('recent');
+    setSort(DEFAULT_SORT);
     setPage(1);
   }
 
