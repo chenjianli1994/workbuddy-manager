@@ -504,8 +504,19 @@ export default function AccountsPage() {
       selectAccounts(visible, {q, group: statusGroup, sort}, {
         groupOf,
         creditOf: (a) => liveCredits[a.uid] ?? a.credits ?? null,
+        // 最近一笔积分作废时刻（同一账号可能有好几批，取最早的）。
+        // 与账号列表里的 `expires_at`（令牌到期）无关，别混。
+        creditExpiryOf: (a) => {
+          const list = creditsMeta[a.uid]?.expiries;
+          if (!list || !list.length) return null;
+          let min = Number.POSITIVE_INFINITY;
+          for (const e of list) {
+            if (typeof e.at === 'number' && e.at > 0 && e.at < min) min = e.at;
+          }
+          return Number.isFinite(min) ? min : null;
+        },
       }),
-    [visible, q, statusGroup, sort, liveCredits],
+    [visible, q, statusGroup, sort, liveCredits, creditsMeta],
   );
 
   const paged = useMemo(() => paginate(filtered, page, PAGE_SIZE), [filtered, page]);
@@ -1658,6 +1669,7 @@ export default function AccountsPage() {
                 <SelectContent>
                   <SelectItem value="recent">{t('accounts.sortRecent')}</SelectItem>
                   <SelectItem value="remain">{t('accounts.sortRemain')}</SelectItem>
+              <SelectItem value="expiring">{t('accounts.sortExpiring')}</SelectItem>
                   <SelectItem value="credits">{t('accounts.sortCredits')}</SelectItem>
                   <SelectItem value="default">{t('accounts.sortDefault')}</SelectItem>
                 </SelectContent>

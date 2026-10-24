@@ -363,6 +363,7 @@
     "sortDefault": "預設順序",
     "sortLabel": "排序方式",
     "sortRemain": "有效期近的在前",
+    "sortExpiring": "積分快到期的在前",
     "sortCredits": "積分少的在前",
     "sortRecent": "最近調用過的在前",
     "pageInfo": "共 {total} 個帳號 · 第 {page} / {pages} 頁",

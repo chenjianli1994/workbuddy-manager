@@ -390,6 +390,7 @@
     "sortDefault": "Default order",
     "sortLabel": "Sort order",
     "sortRemain": "Expiring soonest first",
+    "sortExpiring": "Credits expiring soonest first",
     "sortCredits": "Fewest credits first",
     "sortRecent": "Recently called first",
     "pageInfo": "{total} accounts · page {page} / {pages}",

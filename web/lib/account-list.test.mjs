@@ -91,6 +91,7 @@ const GROUPS = {a: 'usable', b: 'attention', c: 'cooling', d: 'stopped'};
 const deps = {
   groupOf: groupOf(GROUPS),
   creditOf: (a) => (a.credits === undefined ? null : a.credits),
+  creditExpiryOf: (a) => (typeof a.creditExpiry === 'number' ? a.creditExpiry : null),
 };
 const files = (rows) => rows.map((r) => r.file);
 
@@ -283,6 +284,46 @@ check(
     return files(src);
   })(),
   ['s1', 's2'],
+);
+
+/* ── selectAccounts：积分快到期的在前 ─────────────────────────── */
+
+// 积分按套餐分批过期，与登录令牌的有效期（`remain_seconds`）是两套时间轴：
+// 令牌每天保活会一直续，积分到点就作废。
+const creditExp = [
+  acct('far', {creditExpiry: T + 30 * 86400}),
+  acct('none'), // 套餐永不过期 / 还没查到
+  acct('soon', {creditExpiry: T + 2 * 86400}),
+  acct('mid', {creditExpiry: T + 7 * 86400}),
+];
+check(
+  '按积分作废时刻升序（最快的在前）',
+  orderBy(creditExp, 'expiring'),
+  ['soon', 'mid', 'far', 'none'],
+);
+check(
+  '没有积分到期数据的排最后，不是排最前',
+  orderBy([acct('none'), acct('x', {creditExpiry: T - 1})], 'expiring'),
+  ['x', 'none'],
+);
+check(
+  '积分到期排序同样受「参与调度」分区约束',
+  orderBy(
+    [
+      acct('off-soon', {creditExpiry: T + 1, manual_disabled: true}),
+      acct('on-far', {creditExpiry: T + 9 * 86400}),
+    ],
+    'expiring',
+  ),
+  ['on-far', 'off-soon'],
+);
+check(
+  '积分到期与令牌有效期是两个独立的键（同一批数据两种顺序不同）',
+  [
+    orderBy([acct('a1', {remain_seconds: 10, creditExpiry: T + 99}), acct('a2', {remain_seconds: 99, creditExpiry: T + 10})], 'remain'),
+    orderBy([acct('a1', {remain_seconds: 10, creditExpiry: T + 99}), acct('a2', {remain_seconds: 99, creditExpiry: T + 10})], 'expiring'),
+  ],
+  [['a1', 'a2'], ['a2', 'a1']],
 );
 
 /* ── groupCounts ─────────────────────────────────────────────── */

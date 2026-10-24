@@ -363,6 +363,7 @@
     "sortDefault": "既定の順序",
     "sortLabel": "並び順",
     "sortRemain": "有効期限が近い順",
+    "sortExpiring": "ポイントの有効期限が近い順",
     "sortCredits": "クレジットが少ない順",
     "sortRecent": "最近呼び出された順",
     "pageInfo": "全 {total} 件 · {page} / {pages} ページ",

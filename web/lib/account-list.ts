@@ -22,6 +22,9 @@ export type SortKey =
   | 'default'
   /** 剩余有效期少的在前 —— 找「快过期、该去刷新令牌」的账号 */
   | 'remain'
+  /** 积分最快到期的在前 —— 找「这笔钱马上要作废、该先花掉」的账号。
+   *  **没有积分到期数据的排最后**（积分套餐永不过期、或还没查到） */
+  | 'expiring'
   /** 积分少的在前 —— 找「快没积分」的账号。**没有积分数据的排最后** */
   | 'credits'
   /** 最近被调用过的在前 —— 看「哪些号在扛流量、哪些号一整天没接过活」。
@@ -61,12 +64,22 @@ export function matchesQuery(a: Account, q: string): boolean {
   );
 }
 
-/** `selectAccounts` 需要的两处外部数据（都从调用方注入，见模块注释） */
+/**
+ * `selectAccounts` 需要的三处外部数据（都从调用方注入，见模块注释）
+ */
 export interface SelectDeps {
   /** 账号 → 展示分组（4 组语义；映射表在 lib/account-status.ts） */
   groupOf: (a: Account) => AvailabilityGroup;
   /** 账号 → 当前积分（含刚查到的实时值）；**没有数据返回 null**，不要用 0 冒充 */
   creditOf: (a: Account) => number | null;
+  /**
+   * 账号 → **最近一笔积分作废时刻**（epoch 秒）；没有到期数据返回 `null`。
+   *
+   * 与 `Account.expires_at`（登录令牌到期）是两回事：积分按套餐分批过期，
+   * 令牌每天保活会一直续下去。混用会让用户以为「令牌还有 30 天」就等于
+   * 「积分还能放 30 天」，结果一整笔积分在中间作废。
+   */
+  creditExpiryOf: (a: Account) => number | null;
 }
 
 /**
@@ -105,6 +118,19 @@ function comparatorFor(
   deps: SelectDeps,
 ): (a: Account, b: Account) => number {
   if (sort === 'remain') return (a, b) => a.remain_seconds - b.remain_seconds;
+
+  // 积分快到期的在前。同样**没有数据的排最后**——那不是「明天就作废」，
+  // 而是「积分套餐永不过期」或「还没查到」，排到最前面会把用户赶去浪费积分。
+  if (sort === 'expiring') {
+    return (a, b) => {
+      const ea = deps.creditExpiryOf(a);
+      const eb = deps.creditExpiryOf(b);
+      if (ea === null && eb === null) return 0;
+      if (ea === null) return 1;
+      if (eb === null) return -1;
+      return ea - eb;
+    };
+  }
 
   // 最近被调用过的在前（**降序**：大的时间戳在前）。
   // 没有记录的排最后 —— 那不是「很久以前调用过」，而是我们不知道（日志只留 90 天）。

@@ -363,6 +363,7 @@
     "sortDefault": "기본 순서",
     "sortLabel": "정렬 기준",
     "sortRemain": "만료가 임박한 순",
+    "sortExpiring": "포인트 만료 임박 순",
     "sortCredits": "크레딧이 적은 순",
     "sortRecent": "최근 호출된 순",
     "pageInfo": "총 {total}개 · {page} / {pages} 페이지",
