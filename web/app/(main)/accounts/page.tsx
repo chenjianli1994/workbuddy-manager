@@ -948,8 +948,9 @@ export default function AccountsPage() {
         : value < 200
           ? 'text-amber-600 dark:text-amber-400'
           : 'text-foreground';
+    // 固定列宽下这一格很窄：允许折行——徽章掉到第二行，也好过被 table-fixed 的 overflow-hidden 裁掉
     return (
-      <span className="inline-flex items-center gap-1.5">
+      <span className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1">
         <span className={`text-xs font-medium tabular-nums ${tone}`} title={t('accounts.creditsTitle')}>
           {fmtNumber(value)}
         </span>
@@ -1769,13 +1770,13 @@ export default function AccountsPage() {
         <Table className="table-fixed [&_td]:overflow-hidden">
           <TableHeader>
             <TableRow className="border-b border-border/60 hover:bg-transparent">
-              <TableHead className="w-[17%] pl-4 text-[11px] text-muted-foreground">{t('accounts.colNickname')}</TableHead>
+              <TableHead className="w-[16%] pl-4 text-[11px] text-muted-foreground">{t('accounts.colNickname')}</TableHead>
               <TableHead className="w-[8%] text-[11px] text-muted-foreground">{t('accounts.colScheduling')}</TableHead>
-              <TableHead className="w-[16%] text-[11px] text-muted-foreground">{t('accounts.colStatus')}</TableHead>
-              <TableHead className="w-[9%] text-[11px] text-muted-foreground">{t('metric.credits')}</TableHead>
-              <TableHead className="w-[13%] text-[11px] text-muted-foreground">{t('accounts.colCallsToday')}</TableHead>
-              <TableHead className="w-[12%] text-[11px] text-muted-foreground">{t('accounts.colExpiry')}</TableHead>
-              {hasProxyUi && <TableHead className="w-[10%] text-[11px] text-muted-foreground">{t('accounts.proxyLine')}</TableHead>}
+              <TableHead className="w-[12%] text-[11px] text-muted-foreground">{t('accounts.colStatus')}</TableHead>
+              <TableHead className="w-[16%] text-[11px] text-muted-foreground">{t('metric.credits')}</TableHead>
+              <TableHead className="w-[12%] text-[11px] text-muted-foreground">{t('accounts.colCallsToday')}</TableHead>
+              <TableHead className="w-[11%] text-[11px] text-muted-foreground">{t('accounts.colExpiry')}</TableHead>
+              {hasProxyUi && <TableHead className="w-[9%] text-[11px] text-muted-foreground">{t('accounts.proxyLine')}</TableHead>}
               {isAdmin && <TableHead className="w-[300px] whitespace-nowrap pr-4 text-right text-[11px] text-muted-foreground">{t('accounts.colActions')}</TableHead>}
             </TableRow>
           </TableHeader>
