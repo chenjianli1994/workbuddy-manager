@@ -22,7 +22,6 @@ import {
   Snowflake,
   Sparkles,
   StickyNote,
-  Upload,
   Scale,
   FolderInput,
   TriangleAlert,
@@ -69,7 +68,6 @@ import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
 import {LoadError} from '@/components/common/states/LoadError';
 import {SkeletonBar} from '@/components/common/states/SkeletonBar';
 import {AddAccountDialog} from '@/components/common/accounts/AddAccountDialog';
-import {ImportAccountsDialog} from '@/components/common/accounts/ImportAccountsDialog';
 import {UploadAccountsButton} from '@/components/common/accounts/UploadAccountsButton';
 import {CreditCountdown} from '@/components/common/accounts/CreditCountdown';
 import {AccountNoteDialog} from '@/components/common/accounts/AccountNoteDialog';
@@ -135,8 +133,6 @@ export default function AccountsPage() {
   const t = useT();
   const {isAdmin} = useAuth();
   const [addOpen, setAddOpen] = useState(false);
-  // JSON 文件导入账号（见 components/common/accounts/ImportAccountsDialog）
-  const [importOpen, setImportOpen] = useState(false);
   // 上游配置里可用的命名代理线路；null = 还没取到（此时不显示「出口线路」列）
   const [proxyRoutes, setProxyRoutes] = useState<string[] | null>(null);
   // 备注编辑（issue #67）：记的是**哪个账号**而不是布尔——弹窗要以该账号当前的
@@ -1509,18 +1505,6 @@ export default function AccountsPage() {
                 size="sm"
                 variant="outline"
                 className="rounded-full"
-                onClick={() => setImportOpen(true)}
-                title={t('accounts.importTitle')}
-              >
-                <Upload />
-                <span className="hidden sm:inline">{t('accounts.importAccounts')}</span>
-              </Button>
-            )}
-            {isAdmin && (
-              <Button
-                size="sm"
-                variant="outline"
-                className="rounded-full"
                 onClick={verifyCreds}
                 disabled={verifyBusy}
                 title={t('accounts.verifyTitle')}
@@ -1934,7 +1918,6 @@ export default function AccountsPage() {
 
       <AddAccountDialog open={addOpen} onOpenChange={setAddOpen} onSuccess={reloadAll}
                         upstreamId={groupId} />
-      <ImportAccountsDialog open={importOpen} onOpenChange={setImportOpen} onSuccess={reloadAll} />
       <MoveAccountDialog
         account={moveTarget}
         open={moveTarget !== null}
