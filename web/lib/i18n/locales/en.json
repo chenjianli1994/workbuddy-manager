@@ -673,6 +673,8 @@
     "rotateDone": "Reissued - new value copied",
     "rotateDoneNoCopy": "Reissued - clipboard unavailable, please copy it manually",
     "copyBaseUrl": "Copy Base URL",
+    "endpointLabel": "Downstream base URL",
+    "endpointHint": "Every key shares this one address. The upstream binding only decides which pool the panel forwards to; the address your client uses never changes.",
     "savedIt": "I've saved it",
     "nameRequired": "Enter a key name",
     "daysRequired": "Enter a number of days greater than 0",

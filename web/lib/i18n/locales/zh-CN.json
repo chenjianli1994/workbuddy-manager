@@ -646,6 +646,8 @@
     "rotateDone": "已换发，新值已复制",
     "rotateDoneNoCopy": "已换发（剪贴板不可用，请手动复制）",
     "copyBaseUrl": "复制 Base URL",
+    "endpointLabel": "下游接入地址",
+    "endpointHint": "所有密钥共用这一个地址；「上游」只决定面板把请求转发到哪套号池，不改变客户端要连的地址。",
     "savedIt": "我已保存",
     "nameRequired": "请填写密钥名称",
     "daysRequired": "请填写大于 0 的天数",

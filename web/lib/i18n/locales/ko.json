@@ -646,6 +646,8 @@
     "rotateDone": "재발급했습니다(새 값을 복사했습니다)",
     "rotateDoneNoCopy": "재발급했습니다(클립보드를 쓸 수 없어 직접 복사하세요)",
     "copyBaseUrl": "Base URL 복사",
+    "endpointLabel": "다운스트림 접속 주소",
+    "endpointHint": "모든 키가 이 하나의 주소를 공유합니다. \"업스트림\"은 패널이 어느 계정 풀로 전달할지만 결정하며, 클라이언트가 접속하는 주소는 바뀌지 않습니다.",
     "savedIt": "저장했습니다",
     "nameRequired": "키 이름을 입력하세요",
     "daysRequired": "0보다 큰 일수를 입력하세요",

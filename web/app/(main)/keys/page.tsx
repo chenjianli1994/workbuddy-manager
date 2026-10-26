@@ -574,6 +574,16 @@ export default function KeysPage() {
         </TabsList>
       </Tabs>
 
+      {/* 下游接入地址**对所有密钥都一样**：客户端只连面板，绑定哪个「上游」是面板
+          内部的事（分组只决定它把请求转给哪套号池）。所以放在列表上方一次说明，
+          不要按行重复 —— 那会让人以为每把钥匙的地址不同，反而更糊涂。 */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl bg-muted/60 px-3 py-2 text-[11px] text-muted-foreground">
+        <span className="shrink-0">{t('keys.endpointLabel')}</span>
+        <code className="min-w-0 break-all font-mono text-foreground/80">{baseUrl || '…'}/v1</code>
+        <CopyButton value={baseUrl ? `${baseUrl}/v1` : ''} title={t('keys.copyBaseUrl')} className="h-6 w-6" />
+        <span className="w-full leading-4 opacity-80">{t('keys.endpointHint')}</span>
+      </div>
+
       <section className="overflow-hidden rounded-[20px] bg-muted">
         <Table>
           <TableHeader>
