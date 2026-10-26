@@ -104,6 +104,9 @@ def _row_to_dict(row) -> dict:
         'enabled': bool(row['enabled']),
         'auth_dir': str(row['auth_dir'] or ''),
         'container': str(row['container'] or ''),
+        # 这套实例的 stdout 日志（请求表所在）。账号回填要按上游分别读它自己的
+        # 日志 —— 只读默认那本的话，分组池的请求永远填不上「本日调用」。
+        'log_out_file': str(row['log_out_file'] or ''),
         'created_at': row['created_at'],
         'updated_at': row['updated_at'],
         'is_default': False,
@@ -123,6 +126,7 @@ def default_upstream() -> dict:
         # （改了它只会让面板与上游看到两个目录，属于配置漂移而不是功能）。
         'auth_dir': str(config.AUTH_DIR),
         'container': config.WB2API_CONTAINER,
+        'log_out_file': str(config.WB2API_LOG_OUT_FILE),
         'created_at': None,
         'updated_at': None,
         'is_default': True,
@@ -154,7 +158,8 @@ def list_upstreams(*, include_default: bool = True) -> list[dict]:
 
 def create_upstream(name: object, base_url: object, api_key: object = '',
                     note: object = '', enabled: object = True,
-                    auth_dir: object = '', container: object = '') -> dict:
+                    auth_dir: object = '', container: object = '',
+                    log_out_file: object = '') -> dict:
     nm = _clean(name, MAX_NAME)
     if not nm:
         raise ValueError('上游名称不能为空')
@@ -162,10 +167,10 @@ def create_upstream(name: object, base_url: object, api_key: object = '',
     now = int(time.time())
     uid = db.execute(
         'INSERT INTO upstreams(name, base_url, api_key, note, enabled, auth_dir, container, '
-        'created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'log_out_file, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         (nm, url, _clean(api_key, MAX_URL), _clean(note, MAX_NOTE),
          1 if enabled else 0, normalize_auth_dir(auth_dir), normalize_container(container),
-         now, now),
+         _clean(log_out_file, MAX_URL), now, now),
     )
     row = db.query_one('SELECT * FROM upstreams WHERE id = ?', (uid,))
     return _row_to_dict(row)
@@ -198,6 +203,8 @@ def update_upstream(upstream_id: object, patch: dict) -> dict | None:
         fields['auth_dir'] = normalize_auth_dir(patch['auth_dir'])
     if 'container' in patch:
         fields['container'] = normalize_container(patch['container'])
+    if 'log_out_file' in patch:
+        fields['log_out_file'] = _clean(patch['log_out_file'], MAX_URL)
     if fields:
         fields['updated_at'] = int(time.time())
         assignments = ', '.join(f'{k} = ?' for k in fields)

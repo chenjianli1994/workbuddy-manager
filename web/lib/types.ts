@@ -496,6 +496,11 @@ export interface UpstreamEndpoint {
    * 空串 = 不能从面板重启（账号文件的增删改由上游热加载自动收录）。
    */
   container: string;
+  /**
+   * 这套实例的 stdout 日志（请求表）路径：面板按它回填「哪个账号被调用了」，
+   * 账号页的「本日调用 / 最近调用」就靠这一列。空串 = 该分组的调用不计数。
+   */
+  log_out_file: string;
   /** 有多少把密钥绑定在它上面（默认上游那行 = 未绑定上游的密钥数） */
   bound_keys: number;
   created_at?: number | null;

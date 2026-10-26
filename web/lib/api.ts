@@ -473,6 +473,11 @@ export type UpstreamWrite = {
   auth_dir?: string;
   /** 该分组上游实例的容器名（可选）：「重启该分组」按它 docker restart。 */
   container?: string;
+  /**
+   * 这套实例的 stdout 日志（`data/server.out.log`）。面板要靠它把「哪个账号被
+   * 调用」写回请求表，账号页的「本日调用 / 最近调用」才有数；留空则不采集。
+   */
+  log_out_file?: string;
 };
 
 export const upstreamsApi = {

@@ -736,6 +736,9 @@
     "fieldContainer": "コンテナ名（任意）",
     "fieldContainerPlaceholder": "workbuddy2api-g2",
     "fieldContainerHint": "入力するとパネルからこのグループを再起動できます。空欄の場合、アカウントファイルの変更は上流のホットリロード（約 5 秒）で反映されます。",
+    "fieldLogOutFile": "上流ログファイル（任意）",
+    "fieldLogOutFilePlaceholder": "E:\\codex_pro\\chajian_hub\\workbuddy2api-wx\\data\\server.out.log",
+    "fieldLogOutFileHint": "このインスタンスの data/server.out.log を指定します。パネルはこれを使って「どのアカウントが使われたか」を記録するため、未指定だとこのグループの本日呼び出し回数が集計されません。",
     "formGroupHint": "1 グループ = 1 つのアップストリーム接続点（専用のアドレス・api_key・アカウントディレクトリ）。名前だけで作成できます：他の項目には既定値が入るので、必要に応じて変更してください。",
     "dirLine": "アカウントディレクトリ：{dir}",
     "noDirLine": "アカウントディレクトリ未設定（キー転送専用）"

@@ -614,6 +614,8 @@ _MIGRATIONS: tuple[tuple[str, str, str], ...] = (
     # 「建完关掉弹窗就再也拿不到自己的密钥」。库里同时保留 hash 供鉴权，明文这列
     # 只在管理员点复制时通过 /api/keys/{id}/reveal 单独取，不随列表下发。
     ('api_keys', 'key_plain', 'TEXT'),
+    # 分组上游的 stdout 日志路径（账号回填按上游分别读，见 services/accountlog.py）
+    ('upstreams', 'log_out_file', 'TEXT'),
     ('usage_daily', 'credit', 'REAL NOT NULL DEFAULT 0'),
     # 首字延迟：可空（历史记录与非流式请求为 NULL）
     ('request_logs', 'first_token_ms', 'INTEGER'),
@@ -1256,7 +1258,7 @@ def add_request_log(**fields: object) -> None:
 _ACCOUNT_MATCH_WINDOW = 3
 
 
-def attach_request_accounts(entries: Iterable[dict]) -> int:
+def attach_request_accounts(entries: Iterable[dict], upstream_id: int | None = None) -> int:
     """把从上游日志采集到的账号回填到对应的请求日志行（issue #69）。返回回填条数。
 
     entries 形如 `[{'ts': 结束时刻(epoch 秒), 'model': 上游侧模型名,
@@ -1271,6 +1273,10 @@ def attach_request_accounts(entries: Iterable[dict]) -> int:
 
     模型名两边都取**映射后**的名字（`mapped_model`），另兼看 `model` ——
     映射表变更时两边可能只对得上一个。
+
+    `upstream_id` 限定只在**那个上游**的密钥所产生的行里匹配：两套号池的日志
+    是两份文件，同名账号/同模型/同一秒在两套里都可能出现，不限定就会互相填错。
+    传 None 表示默认分组（未绑定上游的密钥）。
     """
     filled = 0
     for e in entries:
@@ -1285,14 +1291,24 @@ def attach_request_accounts(entries: Iterable[dict]) -> int:
         # （历史记录里存在），等于把账号填到一条毫不相干的日志上。宁可漏填。
         if not model:
             continue
+        if upstream_id is None:
+            # 默认分组：未绑定上游的密钥（`upstream_id` 为 NULL/0）以及历史上行
+            # `key_id` 为空的行。这些请求确实都走了默认实例。
+            scope = (' AND (key_id IS NULL OR key_id IN '
+                     '(SELECT id FROM api_keys WHERE COALESCE(upstream_id, 0) = 0)) ')
+            scope_args: tuple = ()
+        else:
+            scope = ' AND key_id IN (SELECT id FROM api_keys WHERE upstream_id = ?) '
+            scope_args = (int(upstream_id),)
         try:
             row = query_one(
                 'SELECT id FROM request_logs '
                 'WHERE account IS NULL AND ts BETWEEN ? AND ? '
-                '  AND (mapped_model = ? OR model = ?) '
+                '  AND (mapped_model = ? OR model = ?)'
+                + scope +
                 'ORDER BY ABS(ts - ?) LIMIT 1',
                 (ts - _ACCOUNT_MATCH_WINDOW, ts + _ACCOUNT_MATCH_WINDOW,
-                 model, model, ts),
+                 model, model, *scope_args, ts),
             )
             if row is None:
                 continue

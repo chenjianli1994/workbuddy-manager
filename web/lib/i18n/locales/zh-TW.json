@@ -736,6 +736,9 @@
     "fieldContainer": "容器名稱（可選）",
     "fieldContainerPlaceholder": "workbuddy2api-g2",
     "fieldContainerHint": "填了就能從面板「重啟」該分組；留空時帳號檔案的增刪改由上游熱載入自動收錄（約 5 秒）。",
+    "fieldLogOutFile": "上游日誌檔案（選填）",
+    "fieldLogOutFilePlaceholder": "E:\\codex_pro\\chajian_hub\\workbuddy2api-wx\\data\\server.out.log",
+    "fieldLogOutFileHint": "填這套實例的 data/server.out.log。面板依它把「哪個帳號被呼叫」寫回請求表，帳號頁的「本日呼叫 / 最近呼叫」才有數；留空則該分組的呼叫不計數。",
     "formGroupHint": "一個分組 = 一套上游接入點（自己的位址 / api_key / 帳號目錄）。只填名稱也能建：其餘欄位會帶出預設值，按需修改。",
     "dirLine": "帳號目錄：{dir}",
     "noDirLine": "未設定帳號目錄（僅用於密鑰轉發）"

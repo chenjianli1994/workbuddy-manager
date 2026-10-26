@@ -736,6 +736,9 @@
     "fieldContainer": "容器名（可选）",
     "fieldContainerPlaceholder": "workbuddy2api-g2",
     "fieldContainerHint": "填了就能从面板「重启」该分组；留空时账号文件的增删改由上游热加载自动收录（约 5 秒）。",
+    "fieldLogOutFile": "上游日志文件（可选）",
+    "fieldLogOutFilePlaceholder": "E:\\codex_pro\\chajian_hub\\workbuddy2api-wx\\data\\server.out.log",
+    "fieldLogOutFileHint": "填这套实例的 data/server.out.log。面板按它把「哪个账号被调用」写回请求表，账号页的「本日调用 / 最近调用」才有数；留空则该分组的调用不计数。",
     "formGroupHint": "一个分组 = 一套上游接入点（自己的地址 / api_key / 账号目录）。只填名称也能建：其余字段会带出默认值，按需修改。",
     "dirLine": "账号目录：{dir}",
     "noDirLine": "未配置账号目录（仅用于密钥转发）"

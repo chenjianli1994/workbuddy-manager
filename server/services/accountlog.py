@@ -44,8 +44,10 @@ import datetime
 import logging
 import re
 import time
+from collections import deque
+from pathlib import Path
 
-from .. import db
+from .. import db, upstreamsvc
 from . import wb2api
 
 logger = logging.getLogger('workbuddy.accountlog')
@@ -220,21 +222,68 @@ def parse_request_lines_with_mtime(lines: list[str], mtime: float | None) -> lis
     return out
 
 
+def _group_log_targets() -> list[tuple[int, Path]]:
+    """各**分组**上游的 stdout 日志：(upstream_id, 路径)。
+
+    默认分组不在这里 —— 它仍走 `read_container_logs`（docker 部署下只有它有
+    `docker logs` 可读），见 `_collect_once`。分组上游是各自独立的实例，各写各的
+    `data/server.out.log`，路径记在 `upstreams.log_out_file`；留空表示这套实例的
+    请求表不采集（例如它跑在别的机器上，本端读不到文件）。
+    """
+    try:
+        items = upstreamsvc.list_upstreams(include_default=False)
+    except Exception:  # noqa: BLE001 —— 查不到就当没有分组，别影响默认分组的回填
+        return []
+    out: list[tuple[int, Path]] = []
+    for item in items:
+        raw = str(item.get('log_out_file') or '').strip()
+        if not raw:
+            continue
+        out.append((int(item['id']), Path(raw)))
+    return out
+
+
+def _read_out_file(path: Path, tail: int) -> tuple[list[str], float | None]:
+    """读一份原生部署的 stdout 日志，返回 (非空行, mtime)。
+
+    行内只有 `HH:MM:SS`，日期要靠 mtime 锚定（见模块开头）。文件不存在、被删、
+    读不动都只返回空——另一个上游照样要继续回填，不能因为这一份就把整轮丢掉。
+    """
+    try:
+        mtime = path.stat().st_mtime
+        with path.open('r', encoding='utf-8', errors='replace') as fh:
+            lines = [ln.rstrip('\r\n') for ln in deque(fh, maxlen=max(1, int(tail)))]
+    except OSError:
+        return [], None
+    return [ln for ln in lines if ln.strip()], mtime
+
+
 def _collect_once(tail: int = _TAIL) -> int:
-    """读一次上游日志并回填账号。返回回填条数（同步，供 to_thread 调用）。
+    """读一轮日志并回填账号。返回回填条数（同步，供 to_thread 调用）。
 
     **读 stdout**：请求表在那里。任务日志走 stderr（tasklog 负责），别弄混 ——
     混了不会报错，只会永远填不上。
+
+    多上游：默认分组沿用 `read_container_logs`；各分组上游各读自己的
+    `log_out_file`，且**只在自己密钥产生的行里匹配**——两套实例的日志里同名账号、
+    同模型、同一秒都可能出现，不限定范围就会互相把账号填错。
     """
+    filled = 0
     lines, mtime = wb2api.read_container_logs(
         tail, timestamps=True, stream='out', with_mtime=True
     )
-    if not lines:
-        return 0
-    entries = parse_request_lines_with_mtime(lines, mtime)
-    if not entries:
-        return 0
-    return db.attach_request_accounts(entries)
+    if lines:
+        entries = parse_request_lines_with_mtime(lines, mtime)
+        if entries:
+            filled += db.attach_request_accounts(entries)
+    for uid, path in _group_log_targets():
+        lines, mtime = _read_out_file(path, tail)
+        if not lines:
+            continue
+        entries = parse_request_lines_with_mtime(lines, mtime)
+        if entries:
+            filled += db.attach_request_accounts(entries, upstream_id=uid)
+    return filled
 
 
 async def _loop() -> None:

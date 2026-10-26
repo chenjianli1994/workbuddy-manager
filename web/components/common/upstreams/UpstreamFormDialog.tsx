@@ -49,6 +49,7 @@ interface FormState {
   enabled: boolean;
   auth_dir: string;
   container: string;
+  log_out_file: string;
 }
 
 const emptyForm: FormState = {
@@ -59,6 +60,7 @@ const emptyForm: FormState = {
   enabled: true,
   auth_dir: '',
   container: '',
+  log_out_file: '',
 };
 
 /**
@@ -122,6 +124,7 @@ export function UpstreamFormDialog({
         // 还没配账号目录的分组：带出建议路径，用户直接保存即可开始用
         auth_dir: editing.auth_dir || suggestAuthDir(defaultDir, editing.name),
         container: editing.container || '',
+        log_out_file: editing.log_out_file || '',
       });
       setDirTouched(!!editing.auth_dir);
     } else {
@@ -240,6 +243,18 @@ export function UpstreamFormDialog({
                   />
                   <p className="text-[11px] leading-4 text-muted-foreground">
                     {t('upstreams.fieldContainerHint')}
+                  </p>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-[11px] text-muted-foreground">{t('upstreams.fieldLogOutFile')}</Label>
+                  <Input
+                    value={form.log_out_file}
+                    onChange={(e) => setForm({...form, log_out_file: e.target.value})}
+                    placeholder={t('upstreams.fieldLogOutFilePlaceholder')}
+                    maxLength={500}
+                  />
+                  <p className="text-[11px] leading-4 text-muted-foreground">
+                    {t('upstreams.fieldLogOutFileHint')}
                   </p>
                 </div>
                 <div className="space-y-1.5">

@@ -763,6 +763,9 @@
     "fieldContainer": "Container name (optional)",
     "fieldContainerPlaceholder": "workbuddy2api-g2",
     "fieldContainerHint": "Fill it in to restart this group from the panel; otherwise account file changes are picked up by the upstream's hot reload (~5s).",
+    "fieldLogOutFile": "Upstream log file (optional)",
+    "fieldLogOutFilePlaceholder": "E:\\codex_pro\\chajian_hub\\workbuddy2api-wx\\data\\server.out.log",
+    "fieldLogOutFileHint": "Point at this instance's data/server.out.log. The panel reads it to record which account served each request — without it, today's calls and last-called stay empty for this group.",
     "formGroupHint": "One group = one upstream endpoint (its own address / api_key / account directory). A name is enough to create one: the other fields come pre-filled with defaults, change them as needed.",
     "dirLine": "Account dir: {dir}",
     "noDirLine": "No account directory (key forwarding only)"
