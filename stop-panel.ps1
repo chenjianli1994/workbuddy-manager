@@ -7,6 +7,9 @@ $ErrorActionPreference = 'Continue'
 
 $root     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $upstream = Join-Path (Split-Path -Parent $root) 'workbuddy2api'
+$upstreamsDir   = Split-Path -Parent $root
+# 与 start-panel.ps1 保持同一份名单：这里多停的那几套，是各分组自己的号池。
+$extraUpstreams = @('workbuddy2api-wx')
 
 # 官方 v1.0.82 起把服务脚本收进了 windows\；兼容两种布局，谁在就用谁
 $serviceTools = Join-Path $root 'windows\service-tools.ps1'
@@ -19,8 +22,11 @@ Write-Host ''
 Write-Host '停止管理端 ...'
 & powershell -NoProfile -ExecutionPolicy Bypass -File $serviceTools stop
 
-Write-Host '停止上游 workbuddy2api ...'
-& cmd.exe /c "`"$(Join-Path $upstream 'stop-workbuddy2api.cmd')`""
+foreach ($dir in (@($upstream) + @($extraUpstreams | ForEach-Object { Join-Path $upstreamsDir $_ } | Where-Object { Test-Path $_ }))) {
+    $name = Split-Path -Leaf $dir
+    Write-Host "停止上游 $name ..."
+    & cmd.exe /c "`"$(Join-Path $dir 'stop-workbuddy2api.cmd')`""
+}
 
 Write-Host ''
 Write-Host '已停止。' -ForegroundColor Green

@@ -15,6 +15,11 @@ $ErrorActionPreference = 'Stop'
 
 $root     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $upstream = Join-Path (Split-Path -Parent $root) 'workbuddy2api'
+$upstreamsDir   = Split-Path -Parent $root
+# 额外的上游实例（可选）：每个分组可以有自己的一套号池 —— 独立 auth_dir、独立
+# state.json、独立端口，账号与「参与调度」开关互不干扰。目录不存在就跳过，只用
+# 默认分组时保持这份名单空着也能正常工作。
+$extraUpstreams = @('workbuddy2api-wx')
 $python   = Join-Path $root '.venv\Scripts\python.exe'
 $webDir   = Join-Path $root 'web'
 $webOut   = Join-Path $webDir 'out\index.html'
@@ -63,6 +68,18 @@ function Get-EnvValue([string]$Name) {
     return ''
 }
 
+function Get-UpstreamPort([string]$Dir) {
+    # 端口写在各实例自己的 config.json 里（listen ":7863"），不要在这里再抄一份：
+    # 抄一份就迟早会和配置对不上，症状是「健康检查一直红」。
+    $cfg = Join-Path $Dir 'config.json'
+    if (-not (Test-Path $cfg)) { return 0 }
+    try {
+        $listen = (Get-Content $cfg -Raw -Encoding UTF8 | ConvertFrom-Json).listen
+        if ($listen -match ':(\d+)\s*$') { return [int]$Matches[1] }
+    } catch { }
+    return 0
+}
+
 Info ''
 Info '=== WorkBuddy Manager 一键启动 ==='
 Info ''
@@ -106,19 +123,29 @@ if (-not (Test-Path $webOut)) {
     Ok '前端构建完成。'
 }
 
-# ── 3. 上游 workbuddy2api ──────────────────────────────────────
-if (Test-Url $upstreamHealth) {
-    Ok '上游 workbuddy2api 已在运行（127.0.0.1:7863）'
-} else {
-    Info '启动上游 workbuddy2api ...'
+# ── 3. 上游 workbuddy2api（默认分组 + 各分组自己的实例）──────────
+$upstreamDirs = @($upstream) + @($extraUpstreams | ForEach-Object { Join-Path $upstreamsDir $_ } | Where-Object { Test-Path $_ })
+foreach ($dir in $upstreamDirs) {
+    $port = Get-UpstreamPort $dir
+    $name = Split-Path -Leaf $dir
+    if (-not $port) {
+        Warn "跳过 $name：读不到 config.json 里的 listen 端口"
+        continue
+    }
+    $health = "http://127.0.0.1:$port/healthz"
+    if (Test-Url $health) {
+        Ok "上游 $name 已在运行（127.0.0.1:$port）"
+        continue
+    }
+    Info "启动上游 $name ..."
     # 注意：**不要**给这个调用加 `| Out-Null` 之类的管道。脚本里用 Start-Process
     # 拉起的 wb2api.exe 会继承 PowerShell 的管道写句柄，管道因此永不关闭，
     # PowerShell 就一直等在这里（表现为启动卡死，而服务其实已经起来了）。
-    & cmd.exe /c "`"$(Join-Path $upstream 'start-workbuddy2api.cmd')`""
-    if (Wait-Url $upstreamHealth 30) {
-        Ok '上游已就绪（127.0.0.1:7863）'
+    & cmd.exe /c "`"$(Join-Path $dir 'start-workbuddy2api.cmd')`""
+    if (Wait-Url $health 30) {
+        Ok "上游 $name 已就绪（127.0.0.1:$port）"
     } else {
-        Warn '上游 30 秒内未就绪；仍继续启动管理端（面板「设置」页可看到连接状态）。'
+        Warn "上游 $name 30 秒内未就绪；仍继续启动管理端（面板「设置 → 上游」可看到连接状态）。"
     }
 }
 
