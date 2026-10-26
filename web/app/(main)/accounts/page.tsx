@@ -1001,9 +1001,11 @@ export default function AccountsPage() {
         : value < 200
           ? 'text-amber-600 dark:text-amber-400'
           : 'text-foreground';
-    // 固定列宽下这一格很窄：允许折行——徽章掉到第二行，也好过被 table-fixed 的 overflow-hidden 裁掉
     return (
-      <span className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1">
+      // 固定列宽后这一列只有 12%：余额 + 来源徽标 + 到期倒计时挤在一行会**溢出**
+      // 并被下一列裁掉（issue #298 的现场就是「到期信息被 token 有效期列遮挡」）。
+      // 允许换行：空间够时仍是一行，窄窗口下倒计时自动落到第二行，而不是被切掉。
+      <span className="inline-flex max-w-full flex-wrap items-center gap-1.5">
         <span className={`text-xs font-medium tabular-nums ${tone}`} title={t('accounts.creditsTitle')}>
           {fmtNumber(value)}
         </span>
