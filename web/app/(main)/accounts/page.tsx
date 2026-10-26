@@ -27,6 +27,7 @@ import {
   FolderInput,
   TriangleAlert,
   ShieldCheck,
+  ScanSearch,
 } from 'lucide-react';
 import {useHeartbeat} from '@/lib/use-heartbeat';
 import {useAsyncAll} from '@/lib/use-async-data';
@@ -77,6 +78,7 @@ import {MoveAccountDialog} from '@/components/common/accounts/MoveAccountDialog'
 import {UpstreamFormDialog} from '@/components/common/upstreams/UpstreamFormDialog';
 import {AccountCoolingDialog} from '@/components/common/accounts/AccountCoolingDialog';
 import {AccountTaskDialog} from '@/components/common/accounts/AccountTaskDialog';
+import {ModelProbeDialog} from '@/components/common/accounts/ModelProbeDialog';
 import {useAuth} from '@/lib/auth-context';
 import {realmLabel, useRealm} from '@/lib/realm-context';
 import {useT} from '@/lib/i18n/provider';
@@ -146,6 +148,8 @@ export default function AccountsPage() {
   const [coolingTarget, setCoolingTarget] = useState<Account | null>(null);
   // 活动任务（单账号执行成长任务）的目标账号；null = 对话框关闭
   const [taskTarget, setTaskTarget] = useState<Account | null>(null);
+  /** 账号 × 模型主动探测（issue #270） */
+  const [probeOpen, setProbeOpen] = useState(false);
   const [busyFile, setBusyFile] = useState<string | null>(null);
   /**
    * 列表的检索 / 状态筛选 / 排序 / 页码（P1-3）。
@@ -1215,10 +1219,11 @@ export default function AccountsPage() {
       (a.manual_disabled === true &&
         Boolean(a.manual_reason && a.manual_reason.startsWith('手动冷却')));
     // 手机卡片宽度只有 260–300px，必须换行（否则最右侧的停用/删除被裁掉）；
-    // 桌面表格空间足够，固定一行 —— 否则窄的「操作」列会把图标挤成两行
-    // （issue #151 的后续反馈）。表格容器自身可横向滚动，md 以上不再换行。
+    // 桌面表格改为固定列宽（table-fixed）后，操作列拿到 330px 定宽 —— 10 个图标
+    // 按钮按 h-7 + 2px 间距正好排成一行（9×28+8×2 是常见形态，留了余量），
+    // 所以 md 以上既不需要换行，也不会再把表格推宽（issue #151 的后续反馈）。
     return (
-      <div className="flex flex-wrap justify-end gap-1 md:flex-nowrap">
+      <div className="flex flex-wrap justify-end gap-1 md:flex-nowrap md:gap-0.5">
         {/* 备注（issue #67）：只动本端库里的一行文本，不碰上游、不重启容器，
             所以放在最前——它是最轻的动作。任何状态下的账号都能写备注：
             停用的号恰恰更容易忘了它是谁。 */}
@@ -1279,9 +1284,8 @@ export default function AccountsPage() {
             task_runner.py），区别是只对这一个账号跑 —— 池子里某个号想单独
             补一轮任务时，不必把全部账号再跑一遍。国际版不适用 CN 任务中心
             （脚本自己会 skip），所以与签到按钮同一个可见条件。
-            分组账号暂不在这里跑任务（任务脚本目前只覆盖默认分组的目录，
-            见 server/services/taskrun.py），所以非默认分组下不显示这个按钮。 */}
-        {(!off || viaBit) && canCheckin && groupId == null && (
+            分组账号同样可用（issue #274）：脚本通过 WB2A_AUTHS 读该分组的目录。 */}
+        {(!off || viaBit) && canCheckin && (
           <Button
             variant="ghost"
             size="icon"
@@ -1455,6 +1459,20 @@ export default function AccountsPage() {
                 <RefreshCw className={refreshTokensBusy ? 'animate-spin' : ''} />
                 <span className="hidden sm:inline">{t('accounts.refreshTokens')}</span>
                 <span className="sm:hidden">{t('accounts.refreshTokensShort')}</span>
+              </Button>
+            )}
+            {isAdmin && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="rounded-full"
+                onClick={() => setProbeOpen(true)}
+                disabled={!visible.length}
+                title={t('accounts.probeTitle')}
+              >
+                <ScanSearch />
+                <span className="hidden sm:inline">{t('accounts.probeShort')}</span>
+                <span className="sm:hidden">{t('accounts.probeShort')}</span>
               </Button>
             )}
             {/* 「全部签到」仅国内版显示：国际版**没有签到体系**（上游调度器对
@@ -1756,18 +1774,25 @@ export default function AccountsPage() {
         </div>
 
         {/* 桌面端：表格 */}
+        {/* 桌面端表格：固定列宽（table-fixed）+ UID 单行省略。
+            此前这里是 auto 布局，列宽由内容撑开 —— 操作列最多 10 个图标按钮、
+            操作列最多有 10 个图标按钮，两者加起来必然把表格推宽，于是容器
+            （Table 组件自带的 overflow-x-auto）出现横向滚动条，用户每次都要
+            拖动才能看到最右侧的操作按钮（issue #151 的后续反馈）。
+            固定布局把「列宽」从内容手里拿走：内容超宽就在本列内省略 / 换行，
+            表格永远等于容器宽度，不再需要横向拖动。 */}
         <div className="hidden md:block">
-        <Table>
+        <Table className="table-fixed [&_td]:overflow-hidden">
           <TableHeader>
             <TableRow className="border-b border-border/60 hover:bg-transparent">
-              <TableHead className="pl-4 text-[11px] text-muted-foreground">{t('accounts.colNickname')}</TableHead>
-              <TableHead className="text-[11px] text-muted-foreground">{t('accounts.colScheduling')}</TableHead>
-              <TableHead className="text-[11px] text-muted-foreground">{t('accounts.colStatus')}</TableHead>
-              <TableHead className="text-[11px] text-muted-foreground">{t('metric.credits')}</TableHead>
-              <TableHead className="text-[11px] text-muted-foreground">{t('accounts.colCallsToday')}</TableHead>
-              <TableHead className="text-[11px] text-muted-foreground">{t('accounts.colExpiry')}</TableHead>
-              {hasProxyUi && <TableHead className="text-[11px] text-muted-foreground">{t('accounts.proxyLine')}</TableHead>}
-              {isAdmin && <TableHead className="whitespace-nowrap pr-4 text-right text-[11px] text-muted-foreground">{t('accounts.colActions')}</TableHead>}
+              <TableHead className="w-[17%] pl-4 text-[11px] text-muted-foreground">{t('accounts.colNickname')}</TableHead>
+              <TableHead className="w-[8%] text-[11px] text-muted-foreground">{t('accounts.colScheduling')}</TableHead>
+              <TableHead className="w-[16%] text-[11px] text-muted-foreground">{t('accounts.colStatus')}</TableHead>
+              <TableHead className="w-[9%] text-[11px] text-muted-foreground">{t('metric.credits')}</TableHead>
+              <TableHead className="w-[13%] text-[11px] text-muted-foreground">{t('accounts.colCallsToday')}</TableHead>
+              <TableHead className="w-[12%] text-[11px] text-muted-foreground">{t('accounts.colExpiry')}</TableHead>
+              {hasProxyUi && <TableHead className="w-[10%] text-[11px] text-muted-foreground">{t('accounts.proxyLine')}</TableHead>}
+              {isAdmin && <TableHead className="w-[300px] whitespace-nowrap pr-4 text-right text-[11px] text-muted-foreground">{t('accounts.colActions')}</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -1954,10 +1979,21 @@ export default function AccountsPage() {
       />
       <AccountTaskDialog
         account={taskTarget}
+        upstreamId={groupId}
+        groupName={groups.find((g) => g.id === groupId)?.name ?? ''}
         open={taskTarget !== null}
         onOpenChange={(open) => { if (!open) setTaskTarget(null); }}
         onFinished={reloadAll}
       />
+      {probeOpen && (
+        <ModelProbeDialog
+          open={probeOpen}
+          onOpenChange={setProbeOpen}
+          accounts={visible}
+          upstreamId={groupId}
+          realm={realm}
+        />
+      )}
     </div>
   );
 }

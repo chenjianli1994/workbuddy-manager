@@ -1294,6 +1294,22 @@ def _checkin_semaphore() -> asyncio.Semaphore:
     return asyncio.Semaphore(config.CHECKIN_CONCURRENCY)
 
 
+# 批量签到的退避序列（issue #256）：上游偶发 `10001 签到失败，请稍后重试`，
+# 隔几秒单号重试即可成功。5s + 15s 总等待 20s，仍在面板 60s 超时内。
+_CHECKIN_RETRY_DELAYS = (5.0, 15.0)
+
+
+async def _checkin_with_retry(payload: dict, realm) -> tuple[int, str]:
+    """执行签到；仅对 -3（上游瞬时拒绝）按 5s/15s 退避重试。"""
+    code, message = await tencent.checkin(payload, realm)
+    for delay in _CHECKIN_RETRY_DELAYS:
+        if code != -3:
+            break
+        await asyncio.sleep(delay)
+        code, message = await tencent.checkin(payload, realm)
+    return code, message
+
+
 @router.post('/accounts/checkin-all')
 async def checkin_all(upstream_id: int | None = Query(None),
                       user: dict = Depends(security.require_admin)) -> dict:
@@ -1345,7 +1361,9 @@ async def checkin_all(upstream_id: int | None = Query(None),
 
         async with sem:
             # 传完整 auth dict：billing 域要带 X-User-Id 等身份头
-            code, message = await tencent.checkin({
+            # 瞬时 10001（上游短时限流）在 sem 内退避重试：放掉信号量再睡会让
+            # 其他账号涌入，重新制造并发峰值（issue #256）。
+            code, message = await _checkin_with_retry({
                 'access_token': token,
                 'uid': str((raw.get('account') or {}).get('uid') or uid),
                 'enterprise_id': str((raw.get('account') or {}).get('enterpriseId') or ''),
@@ -1703,10 +1721,13 @@ async def task_run_start(
     body: dict = Body(...),
     user: dict = Depends(security.require_admin),
 ) -> dict:
-    """启动一次执行。body: {mode, target}。
+    """启动一次执行。body: {mode, target, confirm, upstream_id}。
 
     `full`（点亮 + 领奖）会伪造活跃上报，因此要求显式传 `confirm: true` ——
     与「领奖」区分开，避免手滑点到风险最高的那个。
+
+    `upstream_id` 选分组（issue #274）：不传 = 默认分组；其他分组要求配置了
+    本地账号目录（`_require_dir`），脚本通过 `WB2A_AUTHS` 读那一组账号。
     """
     mode = str(body.get('mode') or '').strip()
     target = str(body.get('target') or 'ALL').strip() or 'ALL'
@@ -1718,10 +1739,24 @@ async def task_run_start(
             detail='「点亮任务」会向腾讯发送活跃上报（造画布、连发对话等），'
                    '请先确认：该操作有风控风险，建议先用「预览」看清将要做的事。',
         )
+    # 分组参数严格解析：字符串 "3" 静默落到默认分组会让用户在 B 组点任务、
+    # 实际跑了 A 组的账号（且界面显示成功）——宁可报 400。
+    raw_uid = body.get('upstream_id')
+    upstream_id: int | None = None
+    if raw_uid not in (None, '', 0, '0'):
+        try:
+            upstream_id = int(raw_uid)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail='upstream_id 不合法') from None
+    group = _group(upstream_id)
+    auth_dir = _require_dir(group) if not group.get('is_default') else _group_dir(group)
     # 走线程池版本：start() 内部会解析脚本路径（脚本缺失时还要 fork docker
     # 提取，最长 60 秒），本接口是 async，同步跑它会冻住整个事件循环——
     # 连带把对外网关一起卡住。
-    ok, msg = await taskrun.start_async(mode, target)
+    ok, msg = await taskrun.start_async(
+        mode, target, auth_dir=auth_dir,
+        group_name='' if group.get('is_default') else str(group.get('name') or ''),
+    )
     if not ok:
         # 前置拒绝（脚本缺失/已有任务在跑/参数不合法）用 409 表达「状态冲突」，
         # 与「请求本身有错」（400）区分开。
@@ -1816,6 +1851,134 @@ async def verify_credentials(upstream_id: int | None = Query(None),
         entries.append({'file': name, 'raw': raw})
     results = await credcheck.verify(entries)
     return credcheck.summarize(results)
+
+
+# 主动探测一次最多的账号 × 模型组合数与规模上限（issue #270）。
+# 每条组合都是一次真实对话请求（max_tokens=1），上限既保护上游配额，也保证
+# 这个同步接口能在浏览器超时前跑完（每账号内串行 + 600ms 间隔）。
+_PROBE_COMBOS_MAX = 60
+_PROBE_ACCOUNTS_MAX = 20
+_PROBE_MODELS_MAX = 10
+_PROBE_ACCOUNT_GAP_SECONDS = 0.6
+_PROBE_CONCURRENCY = 4
+_PROBE_REQUEST_TIMEOUT = 30
+
+
+def _probe_model_name(raw: object) -> str:
+    """规范化模型名：去掉 `cn:` / `global:` 前缀（issue #270 的合并展示）。"""
+    name = str(raw or '').strip()
+    for prefix in ('cn:', 'global:'):
+        if name.lower().startswith(prefix):
+            name = name[len(prefix):].strip()
+            break
+    return name
+
+
+@router.post('/accounts/probe-models')
+async def probe_models(body: dict = Body(...),
+                       upstream_id: int | None = Query(None),
+                       user: dict = Depends(security.require_admin)) -> dict:
+    """账号 × 模型主动探测：一次性回答「这个号能不能用这个模型」（issue #270）。
+
+    结果分类与上游错误口径一致：ok / rate（6004 模型限流）/ credit（402 或
+    积分文案）/ auth（401 / 12153）/ no_model（11102，**不算错误**）/ error。
+
+    限流保护：同一账号内串行、每条之间 600ms；不同账号最多 4 路并发；
+    一次最多 60 条组合。看到 6004 也**不重试**（探测不能变成新的限流来源）。
+    """
+    base_dir = _require_dir(_group(upstream_id))
+    raw_accounts = body.get('accounts')
+    raw_models = body.get('models')
+    if not isinstance(raw_accounts, list) or not isinstance(raw_models, list):
+        raise HTTPException(status_code=400, detail='accounts / models 必须是数组')
+    if not raw_accounts or not raw_models:
+        raise HTTPException(status_code=400, detail='请至少选择一个账号与一个模型')
+    if len(raw_accounts) > _PROBE_ACCOUNTS_MAX:
+        raise HTTPException(status_code=400,
+                            detail=f'一次最多探测 {_PROBE_ACCOUNTS_MAX} 个账号')
+    models: list[str] = []
+    for item in raw_models:
+        name = _probe_model_name(item)
+        if not name:
+            continue
+        if len(name) > 120:
+            raise HTTPException(status_code=400, detail='模型名过长')
+        if name not in models:
+            models.append(name)
+    if not models:
+        raise HTTPException(status_code=400, detail='请至少选择一个模型')
+    if len(models) > _PROBE_MODELS_MAX:
+        raise HTTPException(status_code=400,
+                            detail=f'一次最多探测 {_PROBE_MODELS_MAX} 个模型')
+    if len(raw_accounts) * len(models) > _PROBE_COMBOS_MAX:
+        raise HTTPException(
+            status_code=400,
+            detail=(f'一次最多 {_PROBE_COMBOS_MAX} 条组合'
+                    f'（当前 {len(raw_accounts)} 个账号 × {len(models)} 个模型）；'
+                    '请分批探测'),
+        )
+
+    targets: list[dict] = []
+    seen_files: set[str] = set()
+    for item in raw_accounts:
+        filename = str(item)
+        if filename in seen_files:
+            continue
+        seen_files.add(filename)
+        raw = _load(filename, base_dir)  # 路径校验 + 不存在时报 404
+        acct = raw.get('account') or {}
+        auth = raw.get('auth') or {}
+        targets.append({
+            'file': filename,
+            'uid': str(acct.get('uid') or ''),
+            'nickname': str(acct.get('nickname') or ''),
+            'realm': realm_of(auth),
+            'auth': {
+                'access_token': auth.get('accessToken', ''),
+                'uid': str(acct.get('uid') or ''),
+                'enterprise_id': str(acct.get('enterpriseId') or ''),
+                'domain': str(auth.get('domain') or ''),
+                'realm': auth.get('realm'),
+                'device_token': str(raw.get('device_token') or ''),
+                'proxy': str(raw.get('proxy') or ''),
+            },
+        })
+
+    sem = asyncio.Semaphore(min(_PROBE_CONCURRENCY, len(targets)))
+    results: list[dict] = []
+
+    async def one(target: dict) -> None:
+        async with sem:
+            for idx, model in enumerate(models):
+                if idx:
+                    await asyncio.sleep(_PROBE_ACCOUNT_GAP_SECONDS)
+                try:
+                    detail = await asyncio.wait_for(
+                        tencent.probe_model(target['auth'], model),
+                        timeout=_PROBE_REQUEST_TIMEOUT,
+                    )
+                except asyncio.TimeoutError:
+                    detail = {'status': 'error', 'code': None,
+                              'message': f'探测超时（>{_PROBE_REQUEST_TIMEOUT}s）',
+                              'latency_ms': _PROBE_REQUEST_TIMEOUT * 1000}
+                results.append({
+                    'file': target['file'],
+                    'uid': target['uid'],
+                    'nickname': target['nickname'],
+                    'realm': target['realm'],
+                    'model': model,
+                    **detail,
+                })
+
+    await asyncio.gather(*(one(t) for t in targets))
+
+    order = {t['file']: i for i, t in enumerate(targets)}
+    model_order = {m: i for i, m in enumerate(models)}
+    results.sort(key=lambda r: (order.get(r['file'], 0), model_order.get(r['model'], 0)))
+    summary = {k: 0 for k in ('ok', 'rate', 'credit', 'auth', 'no_model', 'error')}
+    for r in results:
+        summary[r['status']] = summary.get(r['status'], 0) + 1
+    return {'results': results, 'summary': summary, 'requests': len(results)}
 
 
 async def _refresh_one_token(filename: str, base_dir: Path) -> dict:

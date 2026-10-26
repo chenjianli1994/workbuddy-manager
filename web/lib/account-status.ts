@@ -234,12 +234,14 @@ export function availabilityOf(a: Account): AvailabilityTier {
   // 上游把两类「不是用户点的」禁用写在 disabled_reason 里，是两个完全不同的处置：
   //   11140 request illegal → 腾讯侧封禁，重新登录也没用，只能换号 → 已封禁
   //   12153 session dead    → 登录凭证失效，重新扫码登录即可救回 → 已掉线
+  //   401 auth rejected     → 同上（v2.10.0 起上游对无业务码的 401 也按连续次数
+  //                            自动禁用，与 12153 共用同一处置口径）
   // 这两条必须**先于** generic disabled 判，否则会被同一条「已禁用」盖掉，用户
   // 不知道该换号还是该重新登录（实测这两种情况的处置完全不同）。
   if (a.disabled === true) {
     const reason = String(a.disabled_reason || '');
     if (/11140|banned/i.test(reason)) return 'banned';
-    if (/12153|session dead/i.test(reason)) return 'offline';
+    if (/12153|session dead|401|auth rejected/i.test(reason)) return 'offline';
     return 'disabled';
   }
   // 本地就能判的「掉线」：Token 已过期（还没被上游选中，所以上游状态是干净的）

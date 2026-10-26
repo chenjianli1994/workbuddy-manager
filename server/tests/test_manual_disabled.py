@@ -349,8 +349,9 @@ class FrontendContractTest(unittest.TestCase):
         src = self._read('web/app/(main)/accounts/page.tsx')
         self.assertIn("import {Switch} from '@/components/ui/switch';", src)
         self.assertIn('function renderScheduling(', src)
-        # 开关的初值来自三个状态位（三种「不接活」都要算「关」）
-        self.assertIn('const on = !(renamed || viaBit || autoDisabled);', src)
+        # 开关的初值来自三个状态位（三种「不接活」都要算「关」）；判据抽到
+        # web/lib/account-list.ts 的 schedulingOn()，列表排序共用同一份
+        self.assertIn('const on = schedulingOn(a);', src)
         self.assertIn('const autoDisabled = a.disabled === true;', src)
         # 拨动 = 调既有的停用/启用接口，传的是**目标状态**的取反；多分组下要带 groupId
         self.assertIn('accountApi.setDisabled(a.file, !next, groupId)', src)

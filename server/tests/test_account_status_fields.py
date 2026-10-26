@@ -410,12 +410,12 @@ class LastCalledColumnTest(unittest.TestCase):
         `'default'` 时下拉仍能用，但这个需求等于没做。
         """
         page = self._page()
-        self.assertIn("useState<SortKey>('recent')", page,
+        self.assertIn('useState<SortKey>(DEFAULT_SORT)', page,
                       '账号页默认排序不是 recent —— 打开页面仍是后端原序')
         # 清筛选也要落回同一个默认值，否则「重置」把用户丢回另一个顺序
         seg = page[page.index('function clearListFilters'):]
         seg = seg[:seg.index('\n  }')]
-        self.assertIn("setSort('recent')", seg, '「重置」没有落回默认排序')
+        self.assertIn('setSort(DEFAULT_SORT)', seg, '「重置」没有落回默认排序')
 
     def test_last_called_rendered_in_both_views(self) -> None:
         """桌面表格与手机卡片都要有（两处分别渲染，只加一处等于漏一半）。"""

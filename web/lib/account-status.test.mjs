@@ -261,6 +261,7 @@ check(
  * 上游只把两类「不是用户点的」禁用写进 `disabled_reason`（`internal/server/handler.go`）：
  *   11140 request illegal → 腾讯侧封禁，重新登录解不开，只能换号
  *   12153 session dead    → 登录凭证失效，重新扫码登录就能救回来
+ *   401 auth rejected     → 同上（v2.10.0 起上游对无业务码的 401 也按连续次数禁用）
  * 这两条的**处置完全相反**，混成一条「已禁用」会让用户去修一个修不好的号，
  * 或者白白丢掉一个还能救回来的号。
  */
@@ -275,6 +276,16 @@ check(
 check(
   '12153 session dead → 已掉线',
   availabilityOf(acct('a.json', 'u1', {disabled: true, disabled_reason: deadReason})),
+  'offline',
+);
+check(
+  '401 auth rejected → 已掉线（v2.10.0 起上游对无业务码的 401 也按连续次数禁用）',
+  availabilityOf(acct('a.json', 'u1', {disabled: true, disabled_reason: '401 auth rejected'})),
+  'offline',
+);
+check(
+  '只有 401、没有 12153，也不许落进「已禁用」',
+  availabilityOf(acct('a.json', 'u1', {disabled: true, disabled_reason: 'upstream 401 Unauthorized'})),
   'offline',
 );
 check(
