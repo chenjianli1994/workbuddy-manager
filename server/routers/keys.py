@@ -167,6 +167,31 @@ def create_key(body: KeyIn, request: Request,
     return created
 
 
+@router.get('/{key_id}/reveal')
+def reveal_key(key_id: int, request: Request,
+               user: dict = Depends(security.require_admin)) -> dict:
+    # 把明文取出来给管理员复制。为什么不做成列表里的字段：列表是给所有登录用户看的，
+    # 而明文等于这张密钥的全部权限；单独一次请求 + 每次都记审计，泄露面最小。
+    found = keysvc.reveal_key(key_id)
+    if not found:
+        raise HTTPException(status_code=404, detail='密钥不存在')
+    security.audit(user, 'reveal_key', str(found.get('prefix') or ''),
+                   f"id={key_id}；来源 {client_ip(request)}")
+    return found
+
+
+@router.post('/{key_id}/rotate')
+def rotate_key(key_id: int, request: Request,
+               user: dict = Depends(security.require_admin)) -> dict:
+    # 历史密钥只存了哈希，拿不回原值；原地换发一个新值，额度/白名单/绑定上游都不动。
+    rotated = keysvc.rotate_key(key_id)
+    if not rotated:
+        raise HTTPException(status_code=404, detail='密钥不存在')
+    security.audit(user, 'rotate_key', str(rotated.get('prefix') or ''),
+                   f"id={key_id}；来源 {client_ip(request)}")
+    return rotated
+
+
 @router.patch('/{key_id}')
 def update_key(key_id: int, body: KeyPatch, user: dict = Depends(security.require_admin)) -> dict:
     # 只校验本次真的提交了的字段（PATCH 是部分更新，`exclude_unset` 语义）

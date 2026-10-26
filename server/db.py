@@ -610,6 +610,10 @@ def replace_database(staging: Path) -> None:
 _MIGRATIONS: tuple[tuple[str, str, str], ...] = (
     # (表名, 列名, 列定义)
     ('request_logs', 'credit', 'REAL'),
+    # 密钥明文（列表里那个「复制」按钮要用）。只存哈希就没法再显示，而用户反馈
+    # 「建完关掉弹窗就再也拿不到自己的密钥」。库里同时保留 hash 供鉴权，明文这列
+    # 只在管理员点复制时通过 /api/keys/{id}/reveal 单独取，不随列表下发。
+    ('api_keys', 'key_plain', 'TEXT'),
     ('usage_daily', 'credit', 'REAL NOT NULL DEFAULT 0'),
     # 首字延迟：可空（历史记录与非流式请求为 NULL）
     ('request_logs', 'first_token_ms', 'INTEGER'),

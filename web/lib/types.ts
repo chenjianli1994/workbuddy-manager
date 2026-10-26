@@ -506,6 +506,13 @@ export interface ApiKey {
   id: number;
   name: string;
   prefix: string;
+  /**
+   * 明文是否还留在库里（能事后「复制」）。
+   *
+   * 明文只从 2026-10-26 起才落库，更早创建的密钥只有哈希 —— 那种情况
+   * 复制不了，只能「换发」一个新值（见 server/keysvc.py 的 reveal_key）。
+   */
+  recoverable?: boolean;
   enabled: boolean;
   expires_at: number | null;
   max_ips: number;

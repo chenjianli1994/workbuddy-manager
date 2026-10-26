@@ -183,6 +183,9 @@ def _parse(row) -> dict:
         'used_credit': row['used_credit'],
         'created_at': row['created_at'],
         'last_used_at': row['last_used_at'],
+        # 明文是否还留在库里：历史密钥（本列引入前建的）只有哈希，拿不回来了。
+        # 界面据此决定「复制」是直接复制还是提示重新生成 —— 只给布尔，不泄露值。
+        'recoverable': row['key_plain'] is not None,
     }
 
 
@@ -220,7 +223,11 @@ def create_key(
     *,
     _conn: sqlite3.Connection | None = None,
 ) -> dict:
-    """创建一个密钥。返回含**明文 token** 的字典（库里只存哈希）。
+    """创建一个密钥。返回含**明文 token** 的字典。
+
+    库里同时留一份明文（`key_plain`），供管理员事后在列表里点「复制」——
+    只存哈希的话，建完关掉弹窗就再也拿不到自己的密钥了（用户原话）。
+    明文不随列表下发，只在 /api/keys/{id}/reveal 里单独取、且每次都记审计。
 
     `_conn`：传入一个**已开启事务**的连接时，本函数在它上面执行且**不自行提交**，
     由调用方负责 commit/rollback。红包（`redpacket.create_packet`）用它来保证
@@ -231,12 +238,13 @@ def create_key(
     改一处漏一处——本项目在 count_tokens 的鉴权上正是这么漂移出真漏洞的。
     """
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
-    sql = ('INSERT INTO api_keys(name, key_hash, prefix, enabled, expires_at, max_ips, '
+    sql = ('INSERT INTO api_keys(name, key_hash, key_plain, prefix, enabled, expires_at, max_ips, '
            'ip_allowlist, models, realm, quota, used_tokens, quota_credit, used_credit, '
-           'created_at, upstream_id) VALUES(?, ?, ?, 1, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?)')
+           'created_at, upstream_id) VALUES(?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?)')
     args = (
         name,
         _hash(token),
+        token,          # 明文另存一份，供管理员事后「复制」（见 _parse 的 recoverable）
         token[:12],
         expires_at,
         max_ips,
@@ -293,6 +301,33 @@ def update_key(key_id: int, patch: dict) -> dict | None:
         assignments = ', '.join(f'{k} = ?' for k in fields)
         db.execute(f'UPDATE api_keys SET {assignments} WHERE id = ?', (*fields.values(), key_id))
     return _parse(db.query_one('SELECT * FROM api_keys WHERE id = ?', (key_id,)))
+
+
+def reveal_key(key_id: int) -> dict | None:
+    """取出某把密钥的明文，供管理员复制。
+
+    只给管理员用、且每次调用都要审计 —— 库里能还原明文这件事本身需要留痕。
+    `key` 为 None 表示这条是「只有哈希」的历史密钥，救不回来，界面应提示重新生成。
+    """
+    row = db.query_one('SELECT id, prefix, key_plain FROM api_keys WHERE id = ?', (key_id,))
+    if not row:
+        return None
+    return {'id': row['id'], 'prefix': row['prefix'], 'key': row['key_plain']}
+
+
+def rotate_key(key_id: int) -> dict | None:
+    """换发一个新的密钥值（同一行、同样的额度与白名单），旧值立即失效。
+
+    存在的理由：历史密钥只存了哈希，想再拿到明文只有换发一条路。与其让用户
+    删掉重建（额度、白名单、绑定上游都要重配一遍），不如原地换值。
+    """
+    row = db.query_one('SELECT id FROM api_keys WHERE id = ?', (key_id,))
+    if not row:
+        return None
+    token = TOKEN_PREFIX + secrets.token_urlsafe(32)
+    db.execute('UPDATE api_keys SET key_hash = ?, key_plain = ?, prefix = ? WHERE id = ?',
+               (_hash(token), token, token[:12], key_id))
+    return {'id': key_id, 'key': token, 'prefix': token[:12]}
 
 
 def delete_key(key_id: int) -> bool:

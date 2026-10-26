@@ -491,6 +491,10 @@ export const keyApi = {
   update: (id: number, body: Partial<ApiKey>) => patch<ApiKey>(`/api/keys/${id}`, body),
   remove: (id: number) => del<{ok: boolean}>(`/api/keys/${id}`),
   resetUsage: (id: number) => post<{ok: boolean}>(`/api/keys/${id}/reset-usage`),
+  // 事后复制：明文没随列表下发，点复制时单独取一次（每次都在后端记审计）。
+  reveal: (id: number) => get<{id: number; prefix: string; key: string | null}>(`/api/keys/${id}/reveal`),
+  // 换发：历史密钥只存了哈希，想再拿到明文只能原地换一个新值。
+  rotate: (id: number) => post<{id: number; key: string; prefix: string}>(`/api/keys/${id}/rotate`),
   /**
    * 检查模型白名单里哪些名字匹配不到已知模型（issue #46）。
    *

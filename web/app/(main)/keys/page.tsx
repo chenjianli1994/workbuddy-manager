@@ -1,14 +1,14 @@
 'use client';
 
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {KeyRound, Plus, Trash2, Ban, CircleCheck, Pencil, RotateCcw} from 'lucide-react';
+import {KeyRound, Plus, Trash2, Ban, CircleCheck, Pencil, RotateCcw, Copy, RefreshCw} from 'lucide-react';
 import {useHeartbeat} from '@/lib/use-heartbeat';
 import {useAsyncAll} from '@/lib/use-async-data';
 import {notify} from '@/lib/toast';
 import {keyApi, upstreamsApi, errText} from '@/lib/api';
 import {BASE_PATH} from '@/lib/base-path';
 import type {ApiKey, KeyImportResult, KeyImportStatus, UpstreamEndpoint} from '@/lib/types';
-import {fmtDateTime, fmtNumber} from '@/lib/format';
+import {copyText, fmtDateTime, fmtNumber} from '@/lib/format';
 import {PageHeader} from '@/components/common/layout/PageHeader';
 import {PageSectionTabs} from '@/components/common/layout/PageSectionTabs';
 import {EmptyState} from '@/components/common/layout/EmptyState';
@@ -612,7 +612,38 @@ export default function KeysPage() {
                       </div>
                     ) : null}
                   </TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">{k.prefix}…</TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1">
+                      {k.prefix}…
+                      {/* 小复制图标：明文没随列表下发，点的时候才去后端取一次（每次取都会
+                          记审计）。更早创建的密钥库里只有哈希，取不回来 —— 那时提示改用
+                          「换发」，别让人误以为按钮坏了。 */}
+                      {isAdmin && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-6 w-6 shrink-0 rounded-md"
+                          title={t('keys.copyKey')}
+                          aria-label={t('keys.copyKey')}
+                          onClick={async () => {
+                            try {
+                              const r = await keyApi.reveal(k.id);
+                              if (!r.key) {
+                                notify.warn(t('keys.copyLegacy'), t('keys.copyLegacyHint'));
+                                return;
+                              }
+                              if (await copyText(r.key)) notify.ok(t('keys.copyDone'));
+                              else notify.err(t('common.copyFailed'), t('common.manualCopy'));
+                            } catch (e) {
+                              notify.err(t('keys.copyFailed'), errText(e));
+                            }
+                          }}
+                        >
+                          <Copy className="h-3 w-3" />
+                        </Button>
+                      )}
+                    </span>
+                  </TableCell>
                   <TableCell>
                     {!k.enabled ? (
                       <Badge variant="secondary" className="rounded-full text-muted-foreground">{t('keys.badgeDisabled')}</Badge>
@@ -729,6 +760,24 @@ export default function KeysPage() {
                         />
                         {/* 与账号页删除弹窗同一处理：密钥名可能很长，放 18px 标题里一折行就挤乱，
                             改放说明里，标题固定一行。窄屏用 min() 保住两侧 1rem 留白。 */}
+                        {/* 换发：老密钥拿不回明文时的唯一出路（删了重建会连额度、白名单、
+                            绑定上游一起丢）。旧值立刻失效，所以文案里写明。 */}
+                        <ConfirmDialog
+                          title={t('keys.rotateTitle')}
+                          description={t('keys.rotateDesc', {name: k.name})}
+                          confirmText={t('keys.rotate')}
+                          onConfirm={async () => {
+                            const r = await keyApi.rotate(k.id);
+                            if (r.key && (await copyText(r.key))) notify.ok(t('keys.rotateDone'));
+                            else notify.ok(t('keys.rotateDoneNoCopy'));
+                            reload();
+                          }}
+                          trigger={
+                            <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md" title={t('keys.rotate')}>
+                              <RefreshCw className="h-3.5 w-3.5" />
+                            </Button>
+                          }
+                        />
                         <ConfirmDialog
                           title={t('keys.deleteTitle')}
                           description={t('keys.deleteDesc', {name: k.name})}
