@@ -32,16 +32,11 @@ pause
 exit /b
 
 :wait
-REM Poll the panel health endpoint. start-panel.ps1 is idempotent, so this is
-REM just "wait until it is actually up".
-set /a tries=0
-:loop
-set /a tries+=1
-powershell -NoProfile -Command "try { $r = Invoke-WebRequest 'http://127.0.0.1:7864/api/healthz' -UseBasicParsing -TimeoutSec 3; if ($r.StatusCode -eq 200) { exit 0 } } catch { }; exit 1" >nul 2>&1
+REM Wait for the panel inside ONE powershell (not one per retry: each spawn is a
+REM console program, and spawning 30 of them looks like a flicker storm).
+powershell -NoProfile -Command "$u='http://127.0.0.1:7864/api/healthz'; for($i=0;$i -lt 40;$i++){ try { if((Invoke-WebRequest $u -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200){ exit 0 } } catch { }; Start-Sleep -Seconds 2 }; exit 1"
 if not errorlevel 1 goto up
-if %tries% geq 30 goto timeout
-timeout /t 2 /nobreak >nul
-goto loop
+goto timeout
 
 :up
 echo Panel is up: http://127.0.0.1:7864

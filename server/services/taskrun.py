@@ -46,7 +46,7 @@ import re
 import time
 from pathlib import Path
 
-from .. import config, db
+from .. import config, db, winproc
 from .errtext import err_text
 from .task_summary import summarize as summarize_tasks
 
@@ -174,6 +174,7 @@ def _upstream_image_id() -> str:
         proc = subprocess.run(
             ['docker', 'inspect', '--format', '{{.Image}}', config.WB2API_CONTAINER],
             capture_output=True, text=True, timeout=15,
+            **winproc.no_window(),
         )
         value = (proc.stdout or '').strip() if proc.returncode == 0 else ''
     except Exception:  # noqa: BLE001
@@ -217,6 +218,7 @@ def extract_scripts(rep: logging.Logger | None = None) -> tuple[bool, str]:
         proc = subprocess.run(
             ['docker', 'cp', f'{container}:/app/scripts/.', str(dest)],
             capture_output=True, text=True, timeout=60,
+            **winproc.no_window(),
         )
     except FileNotFoundError:
         return _fail('未找到 docker 命令，无法从上游容器提取脚本')
@@ -485,6 +487,9 @@ async def _run(argv: list[str], mode: str, target: str,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             stdin=asyncio.subprocess.DEVNULL,
+            # 每次「立即执行」都是一次 python 进程：没有这个标志，面板（无控制台）
+            # 会为它新建一个黑色窗口。
+            creationflags=winproc.NO_WINDOW,
         )
         # 按**空闲**判定卡死，而不是总时长（理由见 IDLE_TIMEOUT_SECONDS 注释）：
         # 每读到一行就把「最后一次活动」往后推，静默超过阈值才判定卡死。

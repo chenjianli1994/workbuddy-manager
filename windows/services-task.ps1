@@ -58,8 +58,13 @@ function Show-Ports {
 
 switch ($Action) {
     'register' {
-        $arg = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -NoBrowser' -f $starter
-        $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg -WorkingDirectory $root
+        # 用 wscript 包一层：任务直接跑 powershell.exe 会在桌面上闪（并一直留着）一个
+        # 黑色控制台窗口——start-panel 要等两套上游就绪，窗口能挂二三十秒。
+        # run-hidden.vbs 用 Shell.Run(..., 0, False) 起，Windows 根本不建可见窗口。
+        $vbs = Join-Path $scriptDir 'run-hidden.vbs'
+        if (-not (Test-Path $vbs)) { throw "找不到 $vbs" }
+        $arg = '//nologo "{0}" "{1}" -NoBrowser' -f $vbs, $starter
+        $act = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument $arg -WorkingDirectory $root
         $trg = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
         $trg.Delay = 'PT30S'
         $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `

@@ -22,7 +22,7 @@ from pathlib import Path
 
 import logging
 
-from .. import config, db
+from .. import config, db, winproc
 from .errtext import err_text
 
 logger = logging.getLogger(__name__)
@@ -186,7 +186,8 @@ def can_control_docker() -> bool:
         return _docker_ok_cache[1]
     ok = False
     try:
-        proc = subprocess.run(['docker', 'info'], capture_output=True, timeout=8)
+        proc = subprocess.run(['docker', 'info'], capture_output=True, timeout=8,
+                              **winproc.no_window())
         ok = proc.returncode == 0
     except Exception:  # noqa: BLE001
         ok = False
@@ -1056,7 +1057,8 @@ def _image_upstream_id() -> str:
                 ['docker', 'inspect', '--format',
                  f'{{{{index .Config.Labels "{UPSTREAM_IMAGE_LABEL}"}}}}',
                  config.WB2API_CONTAINER],
-                capture_output=True, text=True, timeout=8)
+                capture_output=True, text=True, timeout=8,
+                **winproc.no_window())
             raw = (proc.stdout or '').strip()
             # 镜像没有这个 label 时，模板渲染成 "<no value>"
             if proc.returncode == 0 and raw and raw != '<no value>':

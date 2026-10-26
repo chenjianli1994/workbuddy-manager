@@ -17,7 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .. import config
+from .. import config, winproc
 from .filelock import file_lock
 from . import realm as _realm
 from .errtext import err_text
@@ -948,6 +948,10 @@ async def _set_upstream_running(running: bool) -> tuple[bool, str]:
                 cwd=str(script.parent),
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
+                # 面板自己可能没有控制台（由计划任务拉起）：不给这个标志，
+                # Windows 会给 cmd.exe 新建一个黑色窗口，用户看到的就是「重启上游
+                # 时冒黑框」。
+                creationflags=winproc.NO_WINDOW,
             )
             await asyncio.wait_for(proc.communicate(), timeout=_NATIVE_RESTART_TIMEOUT)
             if proc.returncode != 0:
@@ -969,6 +973,7 @@ async def _set_upstream_running(running: bool) -> tuple[bool, str]:
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            creationflags=winproc.NO_WINDOW,
         )
         _, err = await proc.communicate()
         if proc.returncode == 0:
@@ -1352,6 +1357,7 @@ async def restart_container(container: str | None = None) -> tuple[bool, str]:
                     # 后台服务可能继承 PIPE，导致 communicate() 永远等不到 EOF。
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
+                    creationflags=winproc.NO_WINDOW,
                 )
                 # **必须有超时**：脚本可能挂住（等交互输入、被占用的端口、
                 # 启动时卡在依赖上）。没有超时的话：
@@ -1383,6 +1389,7 @@ async def _docker_restart(name: str) -> tuple[bool, str]:
             'docker', 'restart', name,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            creationflags=winproc.NO_WINDOW,
         )
         _, err = await proc.communicate()
         if proc.returncode == 0:
@@ -1429,7 +1436,8 @@ def read_container_logs(limit: int = 200, timestamps: bool = True,
         cmd.append('--timestamps')
     cmd.append(config.WB2API_CONTAINER)
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25,
+                              **winproc.no_window())
         # docker logs 把应用日志写到 stderr
         raw = (proc.stdout or '') + (proc.stderr or '')
         lines = [ln for ln in raw.splitlines() if ln.strip()]
