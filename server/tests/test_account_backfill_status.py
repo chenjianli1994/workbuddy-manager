@@ -20,6 +20,12 @@ class AccountBackfillStatusTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         accountlog._last = {'checked_at': 0, 'lines': 0, 'parsed': 0,
                             'filled': 0, 'error': ''}
+        # 分组日志目标必须钉死：本机面板 DB 登记了微信组（`upstreams.log_out_file`
+        # 指向真机那份 server.out.log），不隔离的话 `_collect_once()` 会把它的行也
+        # 解析进来 —— 表现是 `parsed` 从 1 变成 59，而这里要验的是「读的是哪个文件」。
+        groups = mock.patch.object(accountlog, '_group_log_targets', return_value=[])
+        groups.start()
+        self.addCleanup(groups.stop)
 
     def _native(self, path: Path):
         # 原生模式读的是**对话日志**（上游 stdout），不是业务日志（stderr）
