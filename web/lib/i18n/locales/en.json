@@ -116,7 +116,9 @@
     "rowError": "Error",
     "rowCacheWrite": "Cache write tokens",
     "rowFirstToken": "First-token latency",
-    "colEffort": "Effort"
+    "colEffort": "Effort",
+    "accountBackfillHint": "Backfill source is {mode} ({source}), but the account column is still empty: ",
+    "accountBackfillRecheck": "Check again"
   },
   "accounts": {
     "notePlaceholder": "e.g. Uncle Zhang (high school)",
@@ -225,7 +227,6 @@
     "exportGroup": "Export group",
     "probeStatusAuth": "Credentials invalid",
     "emptyTitle": "No accounts yet",
-    "enableTitle": "Enable this account (selected upstream again)",
     "opDone": "Done",
     "sortRemain": "Expiring soonest first",
     "badgeNotLoadedTitle": "This account is not in the upstream pool yet, so the gateway will never pick it. Reload the config on the upstream (Save settings); if it stays this way, check that the account file is complete.",
@@ -389,7 +390,6 @@
     "badgeDisabledTitle": "The upstream disabled this account automatically (repeated session failures, or a ban on the upstream side). Click \"Enable\" on the right to clear the system disable and put it back in the pool. If it says you need to sign in again, re-run the login once — signing in also clears the disable automatically.",
     "colScheduling": "Scheduling",
     "refreshTokens": "Refresh all tokens",
-    "disableTitle": "Pause this account (never selected upstream; reversible)",
     "sharedInstanceAction": "Change the URL in Settings → Upstreams",
     "checkinAllNoneTitle": "Every check-in–eligible account has already checked in today",
     "importAccount": "Import accounts",
@@ -702,13 +702,6 @@
     "新手礼包已领过": "Newcomer gift already claimed",
     "积分耗尽冷却": "Credit-exhausted cooldown",
     "密码过于常见，请换一个": "This password is too common; choose another",
-    "本机导入只允许从面板所在的机器访问（请用 http://127": {
-      "0": {
-        "0": {
-          "1:<面板端口> 打开面板）。远程部署请改用「导出配置」手动导入——在服务器上写 cc-switch / ZCode 的配置不会影响你本机的客户端。": "Local import is only allowed from the machine running the panel (open the panel at http://127.0.0.1:<panel port>). For remote deployments, use “Export config” and import manually — writing cc-switch / ZCode config on the server has no effect on your own machine."
-        }
-      }
-    },
     "上游不可用：{exc}": "Upstream unavailable: {exc}",
     "设备 Token 文件": "Device token file",
     "需要管理员权限": "Administrator permission required",
@@ -723,11 +716,6 @@
     "账号文件不存在": "Account file not found",
     "宿主上存放 device token 的文件路径，留空则不读文件。上游每 5 分钟读一次，读失败自动忽略": "Path to the device token file on the host; empty means no file is read. Upstream reads it every 5 minutes and ignores read failures",
     "一个账号同时处理几个请求。调大能提高吞吐，但更容易触发腾讯限流（0 = 不限制）": "How many requests one account handles at once. Raising it increases throughput but makes Tencent rate limits more likely (0 = unlimited)",
-    "国际版的聊天 / 登录 / 模型接口基址，留空用内置默认 https://www": {
-      "workbuddy": {
-        "ai": "Base URL for Global chat / login / model endpoints; empty uses the built-in default https://www.workbuddy.ai"
-      }
-    },
     "上游的选号优化：长时间只用高成本档位时，每隔这么久会改走一次低成本档位探测，成功就留在低档（省钱）。留空 = 用上游默认 30m，填 0 = 关闭该优化": "An upstream account-picking optimisation: when only a high-cost tier has been used for a while, it switches to a low-cost tier to probe once every this interval, and stays there if it succeeds (saving credits). Empty = upstream default 30m, 0 = disable this optimisation",
     "令牌保活成功": "Token keep-alive succeeded",
     "客户端版本": "Client version",
@@ -761,9 +749,6 @@
     "任务随机延迟须为 0～60 的整数，账号间隔须为 0～600 的整数": "Task delay must be an integer from 0 to 60; account gaps must be integers from 0 to 600",
     "被熔断的账号先等待多久（格式如 30m / 1h）": "How long a tripped account waits first (format: 30m / 1h)",
     "国际版无签到体系，已跳过": "The Global edition has no check-in system; skipped",
-    "非法的 IP / CIDR: {body": {
-      "cidr}": "Invalid IP / CIDR: {body.cidr}"
-    },
     "秒": "sec",
     "密码不能全是数字": "Password cannot be all digits",
     "闲置补偿上限": "Idle weight cap",
@@ -772,21 +757,11 @@
     "无(桌面指纹对话链)": "none (desktop-fingerprint conversation chain)",
     "在哪些整点推进旅行（0-23，可多个）。默认两趟闭环：早上领奖并派出，晚上领当日奖励": "Hours at which travel advances (0-23, multiple allowed). The default two-round loop claims and sends out in the morning, then claims the day's reward in the evening",
     "控制账号池的并发能力与故障保护": "Concurrency and failure protection for the account pool",
-    "开启后，realm=global 的账号走 workbuddy": {
-      "ai（国际版模型与端点）。关闭 = 锁死纯 CN：此时国际版账号会被当成国内版账号发往国内端点，属配置错误": "When on, realm=global accounts use workbuddy.ai (Global models and endpoints). Turning it off locks the deployment to China only: Global accounts are then sent to the China endpoints as if they were China accounts, which is a misconfiguration"
-    },
     "账号最短间隔不能大于最长间隔": "Minimum account gap cannot exceed maximum account gap",
     "在夜猫窗口（23:00–08:00）补做一次夜猫任务；窗口外会自动跳过": "Runs the night-cat task once inside the night window (23:00–08:00); skipped outside the window",
     "网关如何对待客户端传来的 system / developer 消息": "How the gateway treats system / developer messages from clients",
     "闲置加成的封顶值，避免某个账号权重无限增大": "Caps the idle bonus so one account's weight cannot grow without bound",
-    "无(glm-5": {
-      "2)": "none (glm-5.2)",
-      "2 夜猫)": "none (glm-5.2 night cat)"
-    },
     "账号页的「参与调度」开关走哪条路。**开启后**上游提供停用接口：关闭调度只摘除转发流量，签到与令牌保活照常执行（积分与凭证保持活跃）；不开启则回退为改文件名，那会让账号完全退出账号池、任务也一并停止。改动后**需重启上游容器**才生效（上游只在启动时读这个开关）。": "Which path the \"Scheduling\" switch on the Accounts page takes. **When enabled**, the upstream provides a disable endpoint: turning scheduling off only removes the account from traffic, while check-in and token keep-alive keep running (credits and credentials stay live). With it off, the panel falls back to renaming the file, which takes the account fully out of the pool and stops its jobs too. A change **requires an upstream container restart** (the upstream reads this switch only at startup).",
-    "国际版（workbuddy": {
-      "ai）路由开关与基址。关闭即锁死纯 CN": "Routing switch and base URLs for the Global edition (workbuddy.ai). Turning it off locks the deployment to China only"
-    },
     "无(资料库介绍点击)": "none (library intro click)",
     "passthrough：原样透传客户端传来的 system 消息；custom：网关用自有提示词替换它": "passthrough: forward the client's system message untouched; custom: replace it with the gateway's own prompt",
     "域名解析失败": "DNS resolution failed",
@@ -808,9 +783,6 @@
     "用量归属头（X-Product / X-IDE-Name / X-IDE-Type / X-IDE-Version）的取值，影响官网「使用端」显示。留空 = 对齐官方桌面端（WorkBuddy）；填 SaaS 可还原旧行为": "Value for the usage-attribution headers (X-Product / X-IDE-Name / X-IDE-Type / X-IDE-Version); it affects the client shown on the official site. Empty = match the official desktop client (WorkBuddy); SaaS restores the old behaviour",
     "查询旅行状态失败": "Failed to query travel status",
     "专家市场 ex_ id": "expert marketplace ex_ id",
-    "本机导入未启用。它会把密钥直接写进本机的 cc-switch / ZCode 配置，故默认关闭：请在面板的 ": {
-      "env 里设 WB_LOCAL_IMPORT=1 后重启面板。": "Local import is disabled. It writes the key straight into this machine's cc-switch / ZCode config, so it is off by default: set WB_LOCAL_IMPORT=1 in the panel's .env and restart the panel."
-    },
     "每个账号每次活跃上报发几条。领养猫需要 5 次对话，默认 5 条一次刷满；填 1 即旧行为": "How many activity events each account sends per run. Adopting a cat needs 5 conversations, so the default of 5 fills it in one go; set 1 for the old behaviour",
     "冷却退避上限": "Cooldown backoff cap",
     "append（保留客户端 system，其后插入网关提示词）": "append (keep client system, insert gateway prompt after it)",
@@ -870,11 +842,6 @@
     "密码不能是重复字符": "Password cannot be a single repeated character",
     "场景清单": "scene list",
     "上报成功但连续天数仍为 0（疑似被静默丢弃）": "Report succeeded but the streak is still 0 (possibly silently dropped)",
-    "国际版的积分 / trial 接口基址，留空用内置默认 https://www": {
-      "workbuddy": {
-        "ai": "Base URL for Global credit / trial endpoints; empty uses the built-in default https://www.workbuddy.ai"
-      }
-    },
     "未登录": "Not signed in",
     "在哪些整点执行开学季任务（0-23，可多个）。活动未开启时会自动跳过，不算失败": "Hours at which school-season tasks run (0-23, multiple allowed). Skipped automatically — not counted as a failure — when the event is not open",
     "抽奖成功": "Lottery draw succeeded",
@@ -932,18 +899,23 @@
     "查询抽奖次数失败": "Failed to query lottery chances",
     "猫猫旅行": "Cat travel",
     "闲置补偿 / 小时": "Idle weight / hour",
-    "留空 = https://www": {
-      "workbuddy": {
-        "ai": "empty = https://www.workbuddy.ai"
-      }
-    },
     "后台多久清理一次过期会话（格式如 5m / 10m）": "How often expired sessions are cleaned up in the background (format: 5m / 10m)",
     "限流与冷却": "Rate limits & cooldown",
     "超时终止": "Terminated after timing out",
     "夜猫时刻": "Night cat hours",
     "账号页的「临时停用」走哪条路。**开启后**上游提供停用接口：停用只摘除转发流量，签到与令牌保活照常执行（积分与凭证保持活跃）；不开启则回退为改文件名，那会让账号完全退出账号池、任务也一并停止。改动后**需重启上游容器**才生效（上游只在启动时读这个开关）。": "Which path the \"pause\" action on the Accounts page takes. **When enabled**, the upstream exposes pause endpoints: pausing only removes the account from traffic, while check-in and token keep-alive keep running (credits and credentials stay alive). When disabled, pausing falls back to renaming the file, which removes the account from the pool entirely and stops its tasks too. **Restart the upstream container** for a change to take effect (the upstream only reads this flag at startup).",
     "抽奖未中奖": "Lottery: no prize",
-    "网关向腾讯发起请求时的客户端标识": "Client identity the gateway uses when calling Tencent"
+    "网关向腾讯发起请求时的客户端标识": "Client identity the gateway uses when calling Tencent",
+    "非法的 IP / CIDR: {body.cidr}": "Invalid IP / CIDR: {body.cidr}",
+    "开启后，realm=global 的账号走 workbuddy.ai（国际版模型与端点）。关闭 = 锁死纯 CN：此时国际版账号会被当成国内版账号发往国内端点，属配置错误": "When on, realm=global accounts use workbuddy.ai (Global models and endpoints). Turning it off locks the deployment to China only: Global accounts are then sent to the China endpoints as if they were China accounts, which is a misconfiguration",
+    "国际版的聊天 / 登录 / 模型接口基址，留空用内置默认 https://www.workbuddy.ai": "Base URL for Global chat / login / model endpoints; empty uses the built-in default https://www.workbuddy.ai",
+    "留空 = https://www.workbuddy.ai": "empty = https://www.workbuddy.ai",
+    "国际版的积分 / trial 接口基址，留空用内置默认 https://www.workbuddy.ai": "Base URL for Global credit / trial endpoints; empty uses the built-in default https://www.workbuddy.ai",
+    "国际版（workbuddy.ai）路由开关与基址。关闭即锁死纯 CN": "Routing switch and base URLs for the Global edition (workbuddy.ai). Turning it off locks the deployment to China only",
+    "无(glm-5.2)": "none (glm-5.2)",
+    "无(glm-5.2 夜猫)": "none (glm-5.2 night cat)",
+    "本机导入未启用。它会把密钥直接写进本机的 cc-switch / ZCode 配置，故默认关闭：请在面板的 .env 里设 WB_LOCAL_IMPORT=1 后重启面板。": "Local import is disabled. It writes the key straight into this machine's cc-switch / ZCode config, so it is off by default: set WB_LOCAL_IMPORT=1 in the panel's .env and restart the panel.",
+    "本机导入只允许从面板所在的机器访问（请用 http://127.0.0.1:<面板端口> 打开面板）。远程部署请改用「导出配置」手动导入——在服务器上写 cc-switch / ZCode 的配置不会影响你本机的客户端。": "Local import is only allowed from the machine running the panel (open the panel at http://127.0.0.1:<panel port>). For remote deployments, use “Export config” and import manually — writing cc-switch / ZCode config on the server has no effect on your own machine."
   },
   "update": {
     "managerVersion": "Manager {v}",
@@ -1689,7 +1661,22 @@
     "pkgShaPlaceholder": "Paste the 64-character digest shown in the release notes",
     "commitsBehind": "({n} commits behind)",
     "updateDone": "Update finished",
-    "pkgTitle": "Offline update package"
+    "pkgTitle": "Offline update package",
+    "autoTitle": "Auto update",
+    "autoDesc": "When on, the panel checks for new releases on the interval below and **runs the one-click update automatically**, but only inside the time window (the panel restarts, and the upstream container may be rebuilt if it changed). It never updates when the check failed or the release assets aren't ready, and won't retry the same version within 24 hours after a failed attempt.",
+    "autoInterval": "Check interval (hours)",
+    "autoWindow": "Update window (hour)",
+    "autoWindowStart": "Window start",
+    "autoWindowEnd": "Window end",
+    "autoTarget": "What to update",
+    "autoTargetAuto": "Auto (include upstream when it changed)",
+    "autoTargetManager": "Manager only",
+    "autoWindowHint": "The window uses the server's local time ({tz}); the same start and end means any time of day.",
+    "autoNoDocker": "Docker isn't available here, so only the manager will be updated.",
+    "autoUnsupported": "Windows native deployments don't support one-click web updates, so auto-update is unavailable. Update manually, then run windows\\service-tools.ps1 restart.",
+    "autoLastRun": "Last check: {ago} · {msg}",
+    "autoSavedOn": "Auto update enabled",
+    "autoSavedOff": "Auto update disabled"
   },
   "common": {
     "failure": "Failed",
@@ -2167,7 +2154,13 @@
     "titleFallback": "What's new",
     "title": "What's new in v{version}",
     "thanks": "Thanks to everyone who filed issues and suggestions, and to the PR contributors who helped improve this project.",
-    "disclaimerLink": "Read the full disclaimer"
+    "disclaimerLink": "Read the full disclaimer",
+    "starTitle": "2k stars on GitHub",
+    "starBody": "Thank you to everyone who starred, filed an issue, or sent a pull request. If this project is useful to you, a star on GitHub helps us keep maintaining it.",
+    "starLink": "Star on GitHub",
+    "titlePlain": "What's new",
+    "itemCount": "{n} changes",
+    "boundaryShort": "Only for accounts you or your family have authorized; bulk registration, trading, SMS farming, theft, evasion and resale are prohibited."
   },
   "theme": {
     "switchToDark": "Switch to dark mode",

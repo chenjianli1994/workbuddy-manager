@@ -58,7 +58,65 @@ class WhatsNewCopyTest(unittest.TestCase):
     """五种语言的公告文案必须齐全，且边界声明与 README 同义。"""
 
     REQUIRED = ('title', 'titleFallback', 'thanks', 'boundaryTitle',
-                'boundary', 'disclaimerLink', 'fullChangelog')
+                'boundary', 'disclaimerLink', 'fullChangelog',
+                'starTitle', 'starBody', 'starLink')
+
+    def test_star_block_links_to_the_repo(self) -> None:
+        """2k Stars 模块必须同时给出仓库地址与 Star 入口，且都指向本仓库。"""
+        src = _DIALOG.read_text(encoding='utf-8')
+        self.assertIn('whatsNew.starTitle', src, '弹窗里没有 Star 里程碑')
+        self.assertIn('whatsNew.starLink', src, '没有 Star 按钮')
+        self.assertIn('https://github.com/ithtelab/workbuddy-manager', src)
+        # 仓库地址只写一份常量：两处各写一份必然会漂移
+        self.assertIn('const REPO_URL', src)
+        # GitHub 已把 stargazer / watcher 列表收窄为仓库管理员与协作者可见，
+        # `/stargazers` 对其他人一律 404 —— 已登录 GitHub 的普通账号也一样，
+        # 是权限墙不是登录墙。Star 落点必须是仓库主页。
+        self.assertNotIn('/stargazers', src,
+                         'Star 按钮不能指向 /stargazers：非本仓库协作者访问一律 404')
+
+    def test_layout_keeps_header_and_footer_fixed(self) -> None:
+        """只有更新内容可以滚 —— 头部、致谢/免责声明、页脚都得固定。
+
+        此前是整块内容一起滚：12 条记录把弹窗顶到 774px，Star 与免责声明要滚到
+        底才看得到，页脚按钮还会跟着内容跑出视口。
+        """
+        src = _DIALOG.read_text(encoding='utf-8')
+        # 查实际使用（<DialogBody），注释里解释「为什么不用它」不算
+        self.assertNotIn('<DialogBody', src,
+                         '不能再用 DialogBody(Radix ScrollArea)：它的 Viewport 用 size-full，'
+                         '在 flex 列里会算出内容高度，内容压到页脚上')
+        self.assertIn('overflow-y-auto', src, '更新内容区没有独立滚动')
+        # 三段固定区各自在滚动容器之外，且被 border-t / border-b 分隔
+        self.assertIn('min-h-0 flex-1', src)
+
+    def test_narrow_screen_uses_short_boundary(self) -> None:
+        """窄屏（<640px）只显示免责声明摘要：全文展开会吃掉一半正文区。"""
+        src = _DIALOG.read_text(encoding='utf-8')
+        self.assertIn("t('whatsNew.boundaryShort')", src)
+        self.assertIn('sm:hidden', src)
+        self.assertIn('hidden sm:inline', src)
+
+    def test_title_does_not_double_the_v_prefix(self) -> None:
+        """标题曾经显示成 `vv2.11.2`：current 自带 v，模板里又加了一个。"""
+        src = _DIALOG.read_text(encoding='utf-8')
+        self.assertIn("t('whatsNew.titlePlain')", src,
+                      '标题应使用不含占位 v 的文案，版本号单独渲染')
+        self.assertIn('v{version}', src, '`v` 应由界面加在归一后的版本号前面')
+
+    def test_version_match_ignores_v_prefix(self) -> None:
+        """`/api/system/changelog` 的 current 是 `v2.11.1`，CHANGELOG 段标题是
+        `[2.11.1]` —— 严格相等会让弹窗一条更新内容都不显示。"""
+        src = _DIALOG.read_text(encoding='utf-8')
+        self.assertNotIn('v.version === data?.current', src,
+                         '版本号必须去掉 v 前缀再比（与 ChangelogPanel 同口径）')
+        self.assertIn("replace(/^v/i", src, '没有对版本号做 v 前缀归一')
+        self.assertIn('!v.unreleased', src, '「未发布」段不该被当成当前版本')
+
+    def test_repo_links_are_external_safe(self) -> None:
+        src = _DIALOG.read_text(encoding='utf-8')
+        self.assertGreaterEqual(src.count('rel="noreferrer"'), 3,
+                                '站外链接必须带 rel=noreferrer')
 
     def test_all_locales_have_keys(self) -> None:
         import json

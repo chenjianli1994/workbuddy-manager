@@ -116,7 +116,9 @@
     "rowError": "错误",
     "rowCacheWrite": "缓存写入 Token",
     "rowFirstToken": "首字延迟",
-    "colEffort": "思考强度"
+    "colEffort": "思考强度",
+    "accountBackfillHint": "日志来自 {mode}（{source}），但账号列仍为空：",
+    "accountBackfillRecheck": "重新检查"
   },
   "accounts": {
     "notePlaceholder": "例如：张叔叔（高中同学）",
@@ -225,7 +227,6 @@
     "exportGroup": "选择导出分组",
     "probeStatusAuth": "凭证失效",
     "emptyTitle": "暂无账号",
-    "enableTitle": "启用该账号（恢复被上游选中）",
     "opDone": "操作完成",
     "sortRemain": "有效期近的在前",
     "badgeNotLoadedTitle": "该账号尚未进入上游账号池，网关不会选中它。请到上游「保存设置」重载配置；若仍如此，检查该账号文件是否完整。",
@@ -389,7 +390,6 @@
     "badgeDisabledTitle": "上游已自动禁用该账号（连续登录失效，或被上游封禁）。点右侧的「启用」即可解除系统禁用、把它放回账号池；若提示需要重新登录，请先重新扫码登录一次（重新登录本身也会自动解除禁用）。",
     "colScheduling": "参与调度",
     "refreshTokens": "一键刷新令牌",
-    "disableTitle": "临时停用该账号（不会被上游选中，可随时恢复）",
     "sharedInstanceAction": "去「设置 → 上游」改地址",
     "checkinAllNoneTitle": "今天所有可签到的账号都已签到",
     "importAccount": "导入账号",
@@ -1428,7 +1428,22 @@
     "pkgShaPlaceholder": "粘贴发布说明里的 64 位摘要",
     "commitsBehind": "（落后 {n} 个提交）",
     "updateDone": "更新完成",
-    "pkgTitle": "离线升级包"
+    "pkgTitle": "离线升级包",
+    "autoTitle": "自动更新",
+    "autoDesc": "开启后按间隔检测新版本，并只在下面的时间窗内**自动执行一键更新**（会重启面板，上游变化时可能重建上游容器）。检测失败、发布产物未就位时不会动手；同一版本自动更新失败后 24 小时内不再重试。",
+    "autoInterval": "检测间隔（小时）",
+    "autoWindow": "允许更新的时间窗（点）",
+    "autoWindowStart": "时间窗开始",
+    "autoWindowEnd": "时间窗结束",
+    "autoTarget": "更新对象",
+    "autoTargetAuto": "自动（上游有变化时一起更新）",
+    "autoTargetManager": "仅管理端",
+    "autoWindowHint": "时间窗按服务器本地时间（{tz}）计算；开始与结束相同表示全天都可以更新。",
+    "autoNoDocker": "当前环境无法操作 docker，只会自动更新管理端。",
+    "autoUnsupported": "Windows 原生部署暂不支持网页一键更新，因此无法自动更新；请手动更新后运行 windows\\service-tools.ps1 restart。",
+    "autoLastRun": "上次检测：{ago} · {msg}",
+    "autoSavedOn": "已开启自动更新",
+    "autoSavedOff": "已关闭自动更新"
   },
   "common": {
     "failure": "失败",
@@ -1879,7 +1894,13 @@
     "titleFallback": "本次更新",
     "title": "本次更新：v{version}",
     "thanks": "感谢大家提的意见和反馈的问题，也感谢 PR 共创者一起努力完善本项目。",
-    "disclaimerLink": "查看完整免责声明"
+    "disclaimerLink": "查看完整免责声明",
+    "starTitle": "突破 2k Stars",
+    "starBody": "感谢每一位 Star、Issue 与 PR 的支持。觉得好用，欢迎到 GitHub 点个 Star，支持我们继续维护。",
+    "starLink": "去 GitHub 点 Star",
+    "titlePlain": "本次更新",
+    "itemCount": "共 {n} 条",
+    "boundaryShort": "仅限本人及亲属自愿授权的账号；禁止批量注册、账号交易、接码、盗号、绕过平台风控与商业转售。"
   },
   "theme": {
     "switchToDark": "切换深色模式",
