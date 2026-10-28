@@ -159,6 +159,14 @@ class RefreshAllForceTest(unittest.TestCase):
         self.dir = Path(self._tmp.name)
         self._orig = config.AUTH_DIR
         config.AUTH_DIR = self.dir
+        # 分组枚举必须钉死：`_iter_accounts()` 会把面板 DB 里登记的每个分组的
+        # auth_dir 一并巡检，本机真机上那是另一套 10 个账号 —— 于是 `checked`
+        # 变成 11（10 个分组账号 + 本用例写的 1 个），`skipped` 同理。这类用例
+        # 只该验 force 语义，与部署里登记了几个分组无关。
+        self._groups = mock.patch.object(renew.upstreamsvc, 'list_upstreams',
+                                         return_value=[])
+        self._groups.start()
+        self.addCleanup(self._groups.stop)
 
     def tearDown(self) -> None:
         config.AUTH_DIR = self._orig

@@ -206,9 +206,16 @@ class AlreadyClaimedTest(unittest.TestCase):
 
 class DailyPlanTest(unittest.TestCase):
     def setUp(self) -> None:
+        # 分组枚举必须钉死：本机面板 DB 里登记了真实分组（`upstreams` 有行）时，
+        # `_task_groups()` 会把它们一起算进来 —— 下面的 mock 对每个分组都返回同一份
+        # 统计，于是结果被翻倍（曾经在跑真机环境的套件里就挂成 4 个 / +2000）。
+        # 这类用例只该验「把上游返回的统计拼成文案」，与部署里有几个分组无关。
         self._patches = [
             mock.patch.object(dailyplan.db, 'get_setting', return_value={}),
             mock.patch.object(dailyplan.db, 'set_setting'),
+            mock.patch.object(dailyplan, '_task_groups', return_value=[
+                {'id': None, 'name': '默认上游', 'auth_dir': '/tmp/a', 'is_default': True},
+            ]),
         ]
         for p in self._patches:
             p.start()
