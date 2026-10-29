@@ -117,7 +117,7 @@
     "rowCacheWrite": "Cache write tokens",
     "rowFirstToken": "First-token latency",
     "colEffort": "Effort",
-    "accountBackfillHint": "Backfill source is {mode} ({source}), but the account column is still empty: ",
+    "accountBackfillHint": "Account backfill ({mode} · {source}): ",
     "accountBackfillRecheck": "Check again"
   },
   "accounts": {

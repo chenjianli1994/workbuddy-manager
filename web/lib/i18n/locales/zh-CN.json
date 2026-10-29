@@ -117,7 +117,7 @@
     "rowCacheWrite": "缓存写入 Token",
     "rowFirstToken": "首字延迟",
     "colEffort": "思考强度",
-    "accountBackfillHint": "日志来自 {mode}（{source}），但账号列仍为空：",
+    "accountBackfillHint": "账号回填（{mode} · {source}）：",
     "accountBackfillRecheck": "重新检查"
   },
   "accounts": {

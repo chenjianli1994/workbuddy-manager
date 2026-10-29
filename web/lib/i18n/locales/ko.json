@@ -117,7 +117,7 @@
     "rowCacheWrite": "캐시 쓰기 토큰",
     "rowFirstToken": "첫 토큰 지연",
     "colEffort": "사고 강도",
-    "accountBackfillHint": "수집 경로는 {mode}({source})이지만 계정 열이 비어 있습니다: ",
+    "accountBackfillHint": "계정 채우기({mode} · {source}): ",
     "accountBackfillRecheck": "다시 확인"
   },
   "accounts": {

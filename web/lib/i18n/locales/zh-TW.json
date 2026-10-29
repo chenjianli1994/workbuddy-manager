@@ -117,7 +117,7 @@
     "rowCacheWrite": "快取寫入 Token",
     "rowFirstToken": "首字延遲",
     "colEffort": "思考強度",
-    "accountBackfillHint": "日誌來自 {mode}（{source}），但帳號欄仍為空：",
+    "accountBackfillHint": "帳號回填（{mode} · {source}）：",
     "accountBackfillRecheck": "重新檢查"
   },
   "accounts": {

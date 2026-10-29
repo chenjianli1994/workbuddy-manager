@@ -117,7 +117,7 @@
     "rowCacheWrite": "キャッシュ書き込みトークン",
     "rowFirstToken": "初回トークン遅延",
     "colEffort": "思考の強さ",
-    "accountBackfillHint": "取得元は {mode}（{source}）ですが、アカウント列が空のままです: ",
+    "accountBackfillHint": "アカウント補完（{mode} · {source}）: ",
     "accountBackfillRecheck": "再確認"
   },
   "accounts": {
