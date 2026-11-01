@@ -77,7 +77,11 @@ class ProbePayloadTest(unittest.TestCase):
             'device_token': 'dt',
             'proxy': 'jp1',
         }
-        self.assertEqual(credcheck.probe_payload(raw), {
+        got = credcheck.probe_payload(raw)
+        # 七个「协议字段」按值严格比对。
+        self.assertEqual({k: got[k] for k in (
+            'access_token', 'uid', 'enterprise_id', 'domain', 'realm',
+            'device_token', 'proxy')}, {
             'access_token': 'tok',
             'uid': 'u1',
             'enterprise_id': 'e1',
@@ -86,6 +90,16 @@ class ProbePayloadTest(unittest.TestCase):
             'device_token': 'dt',
             'proxy': 'jp1',
         })
+        # 另外三个键必须与 routers/accounts.py::_auth_dict 同构存在——
+        # `server/services/tencent.py` 只在 `'_risk_auth_dir' in auth` 时才查
+        # `accountrisk.paused(...)`，缺了它面板探测会绕过上游的刷新限流暂停表。
+        self.assertIn('nickname', got)
+        self.assertIn('proxy_session', got)
+        self.assertEqual(got['_risk_auth_dir'], str(config.AUTH_DIR))
+        # 传了 directory（多分组探测）时必须用它，而不是默认 auth_dir。
+        self.assertEqual(
+            credcheck.probe_payload(raw, Path('/tmp/group-auths'))['_risk_auth_dir'],
+            str(Path('/tmp/group-auths')))
 
     def test_tolerates_missing_sections(self) -> None:
         payload = credcheck.probe_payload({})
