@@ -285,7 +285,11 @@ export function isAccountBanned(a?: Account): boolean {
 }
 
 export function needsRelogin(a: Account): boolean {
-  return availabilityOf(a) === 'disabled' && !isAccountBanned(a);
+  // 本机把「12153 掉线 / 凭证过期」单独分成 offline 档，官方是并进 disabled 档。
+  // 这一层要把两档都算进来：offline 一律靠重登能救；disabled 档里除「封禁」以外
+  // 也都能靠重登救回（封禁重登也没用，只能换号）。
+  const tier = availabilityOf(a);
+  return tier === 'offline' || (tier === 'disabled' && !isAccountBanned(a));
 }
 
 export function disabledReasonText(a: Account): string {
@@ -317,7 +321,10 @@ export function partitionCredits(accounts: readonly Account[], live: Record<stri
 export function availabilityLabelKey(tier: AvailabilityTier, a?: Account): string {
   switch (tier) {
     case 'disabled':
-      return 'accounts.badgeDisabled';
+      // 兼容官方口径：官方的 availabilityOf 把「被封禁」也归进 disabled 档，
+      // 只在这一层用 isAccountBanned 区分文案。本机 availabilityOf 会先直接返回
+      // 'banned'（保留自己的分档），这里按官方语义再兜一层，两边都不会误报。
+      return a && isAccountBanned(a) ? 'accounts.badgeBanned' : 'accounts.badgeDisabled';
     case 'banned':
       return 'accounts.badgeBanned';
     case 'offline':
@@ -367,7 +374,10 @@ export function availabilityTitleKey(tier: AvailabilityTier, a?: Account): strin
     // 用户不知道能做什么。点「启用」现在会连同系统禁用位一起解除（面板会调上游
     // 的 revive 端点）——这一点以前不成立，所以老提示只能写「重新登录」。
     case 'disabled':
-      return 'accounts.badgeDisabledTitle';
+      // 同 availabilityLabelKey：官方把封禁归进 disabled 档，提示词要按封禁给。
+      return a && isAccountBanned(a)
+        ? 'accounts.badgeBannedTitle'
+        : 'accounts.badgeDisabledTitle';
     // 封禁与掉线的处置完全相反，提示必须各给一条**下一步**：
     //   封禁 → 重新登录也没用，只能换号（或换企业）
     //   掉线 → 点「刷新令牌」或重新扫码登录就能救回来
