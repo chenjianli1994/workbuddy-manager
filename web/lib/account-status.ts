@@ -389,6 +389,7 @@ export function availabilityClass(tier: AvailabilityTier): string {
     case 'banned':
       return 'text-red-600 dark:text-red-400';
     case 'offline':
+    case 'expired':
       return 'text-orange-600 dark:text-orange-400';
     // 主动停用是**用户自己的选择**，用中性灰而不是告警红——
     // 它不是故障，标红会让人以为出了问题。
