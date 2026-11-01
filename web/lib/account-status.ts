@@ -43,6 +43,10 @@ export type AvailabilityTier =
   | 'banned'
   /** 登录凭证失效：本地令牌已过期，或上游因 12153 连续失效把账号判成 session dead */
   | 'offline'
+  /** 上游对刷新令牌限流（429）后暂停这个号：5 分钟~6 小时自动恢复，可带「需人工复核」 */
+  | 'riskPaused'
+  /** 令牌已过期待重新扫码（官方单独一档；本机仍归 offline，保留类型供统计口径复用） */
+  | 'expired'
   /** 本次读不到上游状态，运行时字段全部未知（`upstream.connected !== true`） */
   | 'unknown'
   | 'cooling'
@@ -92,6 +96,7 @@ export function mergePoolStatus(
       // 上游的手动停用状态位（issue #45）。取的是**这份快照**的值——用户点了
       // 停用后状态位由上游持有，本页靠心跳拿到新值；不取的话徽章要等下次整页
       // 刷新才更新，点了按钮看着没反应。
+      refresh_risk: (p.refresh_risk as Account['refresh_risk']) ?? null,
       manual_disabled: typeof p.manual_disabled === 'boolean' ? p.manual_disabled : null,
       manual_reason: typeof p.manual_reason === 'string' ? p.manual_reason : '',
       in_flight: typeof p.in_flight === 'number' ? p.in_flight : null,
@@ -191,6 +196,8 @@ export function availabilityGroup(tier: AvailabilityTier): AvailabilityGroup {
     case 'disabled':
     case 'banned':
     case 'offline':
+    case 'riskPaused':
+    case 'expired':
     case 'neverSucceeded':
     case 'notLoaded':
     case 'unknown':
@@ -238,16 +245,21 @@ export function availabilityOf(a: Account): AvailabilityTier {
   //                            自动禁用，与 12153 共用同一处置口径）
   // 这两条必须**先于** generic disabled 判，否则会被同一条「已禁用」盖掉，用户
   // 不知道该换号还是该重新登录（实测这两种情况的处置完全不同）。
+  // 封禁判据复用 `isAccountBanned`（官方口径，认得中文风控话术、排除渠道校验），
+  // 两处各写一条正则迟早在「11140 到底是封禁还是限流」上打架。
   if (a.disabled === true) {
     const reason = String(a.disabled_reason || '');
-    if (/11140|banned/i.test(reason)) return 'banned';
+    if (isAccountBanned(a)) return 'banned';
     if (/12153|session dead|401|auth rejected/i.test(reason)) return 'offline';
     return 'disabled';
   }
-  // 本地就能判的「掉线」：Token 已过期（还没被上游选中，所以上游状态是干净的）
-  if (a.is_expired) return 'offline';
   // 「看不到上游」必须早于「不在池里」：否则会把正常账号说成文件损坏
   if (a.poolUnknown) return 'unknown';
+  // 上游对刷新令牌限流（429）后暂停这个号：`until` 到点自动恢复；`needs_review`
+  // 说明短时间内反复被限流，得人工看一眼（官方 v2.11.8 / 补丁 0045）。
+  if (a.refresh_risk?.needs_review || (a.refresh_risk?.until ?? 0) * 1000 > Date.now()) return 'riskPaused';
+  // 本地就能判的「掉线」：Token 已过期（还没被上游选中，所以上游状态是干净的）
+  if (a.is_expired) return 'offline';
   if (a.cooling) return 'cooling';
   // 判据用 success_count 而不是 last_success：后者是 Go 的 time.Time 配
   // omitempty，而 omitempty 对结构体类型**不生效**——从未成功过的账号会序列化成
@@ -264,6 +276,44 @@ export function availabilityOf(a: Account): AvailabilityTier {
  * 分档对应的文案键。**两页共用同一套文案**——这正是为了让两处说法逐字一致；
  * 各写各的字符串，迟早又会出现「一个叫在线、一个叫正常」这种漂移。
  */
+/** 11140 也用于模型限流；只按封禁语义判断，不能只看错误码。 */
+export function isAccountBanned(a?: Account): boolean {
+  const reason = String(a?.disabled_reason || '');
+  if (a?.disabled !== true || /11128|11-128|channel check|渠道校验/i.test(reason)) return false;
+  return /账号存在异常行为|已被限制使用/.test(reason)
+    || (/\b11140\b/.test(reason) && /request illegal|account banned/i.test(reason));
+}
+
+export function needsRelogin(a: Account): boolean {
+  return availabilityOf(a) === 'disabled' && !isAccountBanned(a);
+}
+
+export function disabledReasonText(a: Account): string {
+  const reason = String(a.disabled_reason || '');
+  return isAccountBanned(a) ? reason.replace(/,?\s*re-login required\.?/gi, '') : reason;
+}
+
+/** 同一 uid 跨组只算一次；任一组可用时，其余额归入可用部分。 */
+export function partitionCredits(accounts: readonly Account[], live: Record<string, number>) {
+  const unique = new Map<string, Account>();
+  const isUsable = (a: Account) => availabilityOf(a) === 'online' && a.healthy !== false;
+  for (const a of accounts) {
+    if (!unique.has(a.uid) || isUsable(a)) unique.set(a.uid, a);
+  }
+  let available = 0, unavailable = 0, known = 0, unknown = 0;
+  const usableAccounts: Account[] = [];
+  for (const a of unique.values()) {
+    const usable = isUsable(a);
+    if (usable) usableAccounts.push(a);
+    const balance = live[a.uid] ?? a.credits;
+    if (typeof balance !== 'number' || !Number.isFinite(balance)) { unknown += 1; continue; }
+    known += 1;
+    if (usable) available += balance;
+    else unavailable += balance;
+  }
+  return {available, unavailable, total: available + unavailable, known, unknown, usableAccounts};
+}
+
 export function availabilityLabelKey(tier: AvailabilityTier, a?: Account): string {
   switch (tier) {
     case 'disabled':
@@ -276,6 +326,10 @@ export function availabilityLabelKey(tier: AvailabilityTier, a?: Account): strin
       return 'accounts.badgeDisabledByPanel';
     case 'manualDisabled':
       return 'accounts.badgeManualDisabled';
+    case 'riskPaused':
+      return a?.refresh_risk?.needs_review ? 'risk.review' : 'risk.paused';
+    case 'expired':
+      return 'accounts.badgeExpired';
     case 'unknown':
       return 'accounts.badgeUnknown';
     case 'cooling':
@@ -293,7 +347,7 @@ export function availabilityLabelKey(tier: AvailabilityTier, a?: Account): strin
 }
 
 /** 需要解释「为什么是这个状态」时对应的提示键；没有可解释的返回 null。 */
-export function availabilityTitleKey(tier: AvailabilityTier): string | null {
+export function availabilityTitleKey(tier: AvailabilityTier, a?: Account): string | null {
   switch (tier) {
     case 'unknown':
       return 'accounts.badgeUnknownTitle';
@@ -307,6 +361,8 @@ export function availabilityTitleKey(tier: AvailabilityTier): string | null {
       return 'accounts.badgeDisabledByPanelTitle';
     case 'manualDisabled':
       return 'accounts.badgeManualDisabledTitle';
+    case 'riskPaused':
+      return 'risk.recovery';
     // 系统自动禁用（12153 连败 / 11140 被封）必须给出**下一步**：只说「已禁用」
     // 用户不知道能做什么。点「启用」现在会连同系统禁用位一起解除（面板会调上游
     // 的 revive 端点）——这一点以前不成立，所以老提示只能写「重新登录」。
@@ -342,6 +398,7 @@ export function availabilityClass(tier: AvailabilityTier): string {
     case 'unknown':
       return 'text-muted-foreground';
     case 'cooling':
+    case 'riskPaused':
       return 'text-amber-600 dark:text-amber-400';
     case 'neverSucceeded':
     case 'notLoaded':

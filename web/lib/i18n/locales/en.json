@@ -206,7 +206,7 @@
     "forceCoolingUnitHours": "hours",
     "missingModels": "Account lacks these models: {models} (temporarily skipped, no action needed)",
     "badgeUnknownTitle": "The upstream status is currently unavailable (its container may have just restarted or be temporarily unreachable), so this account's availability cannot be determined. It retries automatically; locally known details (such as token expiry) are still accurate.",
-    "reloginQueueEmptyDesc": "All accounts are online or scheduled normally; no re-login needed.",
+    "reloginQueueEmptyDesc": "Signing in again can repair expired credentials or sessions; it cannot lift an upstream account ban.",
     "sortDefault": "Default order",
     "forceCoolingPermanentETA": "Permanent cooldown (until manually cleared)",
     "forceCoolingDuration": "Cooldown duration",
@@ -230,10 +230,10 @@
     "opDone": "Done",
     "sortRemain": "Expiring soonest first",
     "badgeNotLoadedTitle": "This account is not in the upstream pool yet, so the gateway will never pick it. Reload the config on the upstream (Save settings); if it stays this way, check that the account file is complete.",
-    "modelLimitBadge": "Models limited: {models}",
+    "modelLimitBadge": "Models limited{extra}",
     "reloginQueuePing": "Ping",
     "verifyCredentials": "Verify credentials",
-    "reloginQueueDesc": "Re-login quarantined accounts one by one; click any row below to switch the current target.",
+    "reloginQueueDesc": "Signing in again can repair expired credentials or sessions; it cannot lift an upstream account ban.",
     "badgeManualDisabledTitle": "You stopped this account from being scheduled: it is not picked for traffic, but it stays in the pool — check-in, token keep-alive and other jobs keep running, and its credentials and credits stay live. Turn the Scheduling switch back on to resume.",
     "reloginQueueWaiting": "Queued",
     "groupsFailed": "Could not load the group list — only the default group is shown; that does not mean there are no other groups",
@@ -256,7 +256,7 @@
     "colNickname": "Nickname",
     "probeNoModels": "Couldn't load the model catalog; try again later",
     "taskRun": "Growth tasks (run for this account)",
-    "reloginQueueTitleTip": "Re-login blocked accounts one by one",
+    "reloginQueueTitleTip": "Signing in again can repair expired credentials or sessions; it cannot lift an upstream account ban.",
     "refreshTokensPartial": "Some tokens were not refreshed ({failed})",
     "exportConfirmTitle": "Export accounts (includes credentials)",
     "cache": "cached",
@@ -387,7 +387,7 @@
     "etaRecovery": "Recovers in about {left}",
     "checkinPartial": "Check-in finished, {failed} failed",
     "groupCooling": "Cooling down",
-    "badgeDisabledTitle": "The upstream disabled this account automatically (repeated session failures, or a ban on the upstream side). Click \"Enable\" on the right to clear the system disable and put it back in the pool. If it says you need to sign in again, re-run the login once — signing in also clears the disable automatically.",
+    "badgeDisabledTitle": "Signing in again can repair expired credentials or sessions; it cannot lift an upstream account ban.",
     "colScheduling": "Scheduling",
     "refreshTokens": "Refresh all tokens",
     "sharedInstanceAction": "Change the URL in Settings → Upstreams",
@@ -395,7 +395,7 @@
     "importAccount": "Import accounts",
     "snapshotTitle": "Snapshot from the upstream /status: the balance recorded when it last scheduled this account. It can lag by hours; click Refresh to query live.",
     "weightCleared": "Weight reset to default (1)",
-    "disabledQueueHint": "Re-login via the Re-login Queue to unblock",
+    "disabledQueueHint": "Signing in again can repair expired credentials or sessions; it cannot lift an upstream account ban.",
     "exportAccount": "Export accounts",
     "forceCoolingPermanent": "Permanent",
     "checkinAlreadyNote": "(plus {n} already checked in today — skipped)",
@@ -409,7 +409,9 @@
     "badgeBanned": "● Banned",
     "todayGain": "+{n} today",
     "verifyDoneDetail": "Out of {total}: valid {ok}, signed out {invalid}, inconclusive {unknown}.",
-    "emptyDescAdmin": "Use Add account in the top right to sign in by QR code"
+    "emptyDescAdmin": "Use Add account in the top right to sign in by QR code",
+    "bannedHint": "The upstream restricted this account for abnormal activity. Signing in again cannot lift the restriction; submit feedback to Tencent to appeal.",
+    "modelLimitDetails": "Restricted models ({n})"
   },
   "changelog": {
     "sectionAdded": "Added",
@@ -775,7 +777,6 @@
     "开学季时刻": "School season hours",
     "透传客户端 IP": "Forward client IP",
     "当前没有正在执行的任务": "No task is currently running",
-    "自动任务的账号随机间隔上限；两项填 0 保持原有间隔。开启后同一时刻的不同任务也依次运行，手动执行不受影响": "Upper limit for random gaps between scheduled accounts. Set both limits to 0 to keep existing pacing. When enabled, coincident task types also run in order; manual runs are unchanged.",
     "抽奖跳过：无次数或未开启": "Lottery skipped: no chances left or not enabled",
     "至少保留一个管理员": "Keep at least one administrator",
     "在哪些整点上报（0-23，可多个）。每号每天一次即可，重复上报无额外收益": "Hours at which the report is sent (0-23, multiple allowed). Once per account per day is enough; repeats give no extra benefit",
@@ -823,7 +824,6 @@
     "custom（替换为网关提示词）": "custom (replace with the gateway prompt)",
     "账号最长间隔": "Maximum account gap",
     "连接被拒绝": "Connection refused",
-    "每天各类任务在原定整点后随机延迟 0～N 分钟；0 表示整点执行。同一天重启沿用原时刻，手动执行不受影响": "Each task runs 0–N minutes after its scheduled hour, with a new daily offset. 0 keeps exact hours. Restarting on the same day keeps the planned time; manual runs are unchanged.",
     "签署协议失败": "Failed to sign the agreement",
     "保活时刻": "Keep-alive hours",
     "用户名已存在": "That username already exists",
@@ -915,7 +915,9 @@
     "无(glm-5.2)": "none (glm-5.2)",
     "无(glm-5.2 夜猫)": "none (glm-5.2 night cat)",
     "本机导入未启用。它会把密钥直接写进本机的 cc-switch / ZCode 配置，故默认关闭：请在面板的 .env 里设 WB_LOCAL_IMPORT=1 后重启面板。": "Local import is disabled. It writes the key straight into this machine's cc-switch / ZCode config, so it is off by default: set WB_LOCAL_IMPORT=1 in the panel's .env and restart the panel.",
-    "本机导入只允许从面板所在的机器访问（请用 http://127.0.0.1:<面板端口> 打开面板）。远程部署请改用「导出配置」手动导入——在服务器上写 cc-switch / ZCode 的配置不会影响你本机的客户端。": "Local import is only allowed from the machine running the panel (open the panel at http://127.0.0.1:<panel port>). For remote deployments, use “Export config” and import manually — writing cc-switch / ZCode config on the server has no effect on your own machine."
+    "本机导入只允许从面板所在的机器访问（请用 http://127.0.0.1:<面板端口> 打开面板）。远程部署请改用「导出配置」手动导入——在服务器上写 cc-switch / ZCode 的配置不会影响你本机的客户端。": "Local import is only allowed from the machine running the panel (open the panel at http://127.0.0.1:<panel port>). For remote deployments, use “Export config” and import manually — writing cc-switch / ZCode config on the server has no effect on your own machine.",
+    "适用于上游自动任务、管理端每日计划和令牌续期；两项填 0 保持原行为，手动执行不受影响": "Applies to upstream automatic tasks, manager daily plans and token renewal. Set both limits to 0 to keep existing behavior; manual runs are unchanged.",
+    "上游每天各类任务在原定整点后随机延迟 0～N 分钟；0 表示整点执行。同一天重启沿用原时刻，不改变管理端每日计划": "Each upstream task runs 0–N minutes after its scheduled hour. 0 keeps exact hours. Restarting on the same day keeps the planned time. Manager daily plans are unchanged."
   },
   "update": {
     "managerVersion": "Manager {v}",
@@ -1955,7 +1957,11 @@
     "noCallData": "No request data yet",
     "unusable": "{n} unusable",
     "noUpstreamStatus": "Upstream status unavailable",
-    "valid": "Valid tokens"
+    "valid": "Valid tokens",
+    "availableCredits": "Available credits",
+    "unavailableCredits": "Unavailable credits",
+    "creditAvailabilityHint": "Available credits include online, schedulable accounts only. Banned, paused, expired, cooling, unloaded or unknown accounts are unavailable. Model-specific limits do not disable the entire account.",
+    "creditsUnknown": "{n} unknown balances excluded"
   },
   "dock": {
     "desktop3": "The rightmost button opens your profile and account info.",
@@ -2176,5 +2182,31 @@
   },
   "language": {
     "switch": "Switch language"
+  },
+  "risk": {
+    "pausedCount": "Currently safety-paused: {n}",
+    "noNewPauses": "These are historical or recovered events. No accounts are currently safety-paused by these warnings.",
+    "acknowledged": "Warnings acknowledged. No account pause state was changed.",
+    "title": "Account safety warnings",
+    "count": "{n} affected accounts",
+    "acknowledge": "Acknowledge warnings",
+    "explanation": "A token-refresh HTTP 429 pauses only that account. Model quotas and 11140 retain their own cooldown rules. A 429 alone does not prove a ban.",
+    "loadFailed": "Warnings or pause state could not be confirmed. Please retry.",
+    "details": "View accounts, operations and times",
+    "paused": "Refresh backoff",
+    "unknown": "Pause state unknown",
+    "historical": "Historical record (no automatic pause)",
+    "warning": "Warning",
+    "refresh": "Token refresh",
+    "background": "Background task",
+    "pauseFailed": "Automatic pause failed or is unconfirmed. Check account status.",
+    "recovery": "Retry-After is bounded to 5 minutes–6 hours (default 5 minutes). Expiry permits the next normal request. Three repeated 429s within 5 minutes of each expiry require review. Acknowledging is not resuming; clearing protection preserves manual stops, system disablement and other cooldowns.",
+    "accounts": "Open accounts",
+    "review": "Paused · review required",
+    "history": "Show acknowledged history",
+    "retryAt": "Next retry allowed:",
+    "resume": "Reviewed — clear protection",
+    "resumed": "Protection cleared; other restrictions preserved",
+    "repeatCount": "Rapid repeat throttles after expiry: {n}"
   }
 }

@@ -47,6 +47,9 @@ import {
   availabilityGroupLabelKey,
   availabilityLabelKey,
   availabilityOf,
+  isAccountBanned,
+  needsRelogin,
+  disabledReasonText,
   isDegraded,
   mergePoolStatus,
   rateLimitedModels,
@@ -68,6 +71,7 @@ import {ConfirmDialog} from '@/components/common/layout/ConfirmDialog';
 import {LoadError} from '@/components/common/states/LoadError';
 import {SkeletonBar} from '@/components/common/states/SkeletonBar';
 import {AddAccountDialog} from '@/components/common/accounts/AddAccountDialog';
+import {AccountRiskWarnings} from '@/components/common/accounts/AccountRiskWarnings';
 import {UploadAccountsButton} from '@/components/common/accounts/UploadAccountsButton';
 import {CreditCountdown} from '@/components/common/accounts/CreditCountdown';
 import {AccountNoteDialog} from '@/components/common/accounts/AccountNoteDialog';
@@ -75,6 +79,7 @@ import {AccountWeightDialog} from '@/components/common/accounts/AccountWeightDia
 import {MoveAccountDialog} from '@/components/common/accounts/MoveAccountDialog';
 import {UpstreamFormDialog} from '@/components/common/upstreams/UpstreamFormDialog';
 import {AccountCoolingDialog} from '@/components/common/accounts/AccountCoolingDialog';
+import {AccountModelLimitsDialog} from '@/components/common/accounts/AccountModelLimitsDialog';
 import {AccountTaskDialog} from '@/components/common/accounts/AccountTaskDialog';
 import {ReloginQueueDialog} from '@/components/common/accounts/ReloginQueue';
 import {ModelProbeDialog} from '@/components/common/accounts/ModelProbeDialog';
@@ -146,6 +151,7 @@ export default function AccountsPage() {
   // 权重写上游账号文件，混在一起容易让人以为「改了不用重启」。
   const [weightTarget, setWeightTarget] = useState<Account | null>(null);
   const [coolingTarget, setCoolingTarget] = useState<Account | null>(null);
+  const [modelLimitTarget, setModelLimitTarget] = useState<Account | null>(null);
   // 活动任务（单账号执行成长任务）的目标账号；null = 对话框关闭
   const [taskTarget, setTaskTarget] = useState<Account | null>(null);
   /** 账号 × 模型主动探测（issue #270） */
@@ -574,9 +580,9 @@ export default function AccountsPage() {
     [visible],
   );
 
-  /** 封控中（上游自动禁用，需重新登录解封）的账号数 */
+  /** 可尝试重登修复的账号数，不含上游封禁。 */
   const blockedCount = useMemo(
-    () => visible.filter((a) => availabilityOf(a) === 'disabled').length,
+    () => visible.filter(needsRelogin).length,
     [visible],
   );
 
@@ -704,14 +710,14 @@ export default function AccountsPage() {
     const label = t(availabilityLabelKey(tier, a));
 
     if (tier === 'disabled') {
-      const reason = String(a.disabled_reason || '');
+      const reason = disabledReasonText(a);
       // 悬停提示两行：封禁原因 + （管理员）解禁出路。
       // 为什么用 Tooltip 而不是原生 title：原生提示有 1~2 秒延迟且部分环境
       // 根本不弹（用户实测「移上去没效果」）；Radix Tooltip 悬停即显。
       // 移动端没有 hover，原因在下方卡片里直接铺一行小字（见移动端卡片区）。
       const tipLines = [
         reason ? t('accounts.disabledReason', {reason}) : null,
-        isAdmin ? reloginHint : null,
+        isAccountBanned(a) ? t('accounts.bannedHint') : isAdmin ? reloginHint : null,
       ].filter(Boolean) as string[];
       return (
         <Tooltip>
@@ -743,6 +749,9 @@ export default function AccountsPage() {
           {label}
         </Badge>
       );
+    }
+    if (tier === 'riskPaused') {
+      return <Badge variant="outline" className="rounded-full text-amber-600" title={t('risk.recovery')}>{label}</Badge>;
     }
     if (tier === 'manualDisabled') {
       // 上游状态位停用（issue #45）：同样中性灰，但提示文案不同——这条是
@@ -838,10 +847,10 @@ export default function AccountsPage() {
       return (
         <Badge
           variant="secondary"
-          className="rounded-full text-amber-600 dark:text-amber-400"
+          className="max-w-full flex-wrap justify-start whitespace-normal rounded-full text-left text-amber-600 dark:text-amber-400"
           title={tip || undefined}
         >
-          {label}{left ? ` · ${left}` : ''}
+          <span>{label}{left ? ` · ${left}` : ''}</span>
           {total > 0 && <span className="ml-1 opacity-70">{t('accounts.modelsCount', {count: total, n: total})}</span>}
         </Badge>
       );
@@ -949,11 +958,14 @@ export default function AccountsPage() {
     // 徽章上再挂「最近解禁时间」（取腾讯重置里最早的那个）：只写「模型受限」时，
     // 用户还得悬停才知道要等多久——而「现在能不能用、还要等多久」正是此刻要判断的。
     const resetSecs = rows.map((r) => r.reset).filter((s) => s > 0);
+    // 完整清单与各自的恢复时间交给弹窗（账号行只留最紧要的两个名字 + 最近解禁时间，
+    // 长模型名或大量受限模型不至于把行撑高）。
     return (
-      <Badge
-        variant="secondary"
-        className="rounded-full text-amber-600 dark:text-amber-400"
-        title={[t('accounts.modelLimitTitle'), ...lines].join(String.fromCharCode(10))}
+      <Button
+        variant="outline" size="sm"
+        className="h-auto max-w-full cursor-pointer whitespace-normal rounded-lg px-2 py-1 text-left text-[11px] text-amber-600 dark:text-amber-400"
+        aria-haspopup="dialog"
+        onClick={() => setModelLimitTarget(a)}
       >
         {t('accounts.modelLimitBadge', {models: shown})}
         {resetSecs.length > 0 && (
@@ -961,7 +973,7 @@ export default function AccountsPage() {
             {t('accounts.modelLimitBadgeEta', {left: fmtRemain(Math.min(...resetSecs))})}
           </span>
         )}
-      </Badge>
+      </Button>
     );
   }
 
@@ -1002,38 +1014,38 @@ export default function AccountsPage() {
           ? 'text-amber-600 dark:text-amber-400'
           : 'text-foreground';
     return (
-      // 固定列宽后这一列只有 12%：余额 + 来源徽标 + 到期倒计时挤在一行会**溢出**
-      // 并被下一列裁掉（issue #298 的现场就是「到期信息被 token 有效期列遮挡」）。
-      // 允许换行：空间够时仍是一行，窄窗口下倒计时自动落到第二行，而不是被切掉。
-      <span className="inline-flex max-w-full flex-wrap items-center gap-1.5">
-        <span className={`text-xs font-medium tabular-nums ${tone}`} title={t('accounts.creditsTitle')}>
-          {fmtNumber(value)}
-        </span>
-        {fromSnapshot ? (
-          <span
-            className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] leading-3 text-muted-foreground"
-            title={t('accounts.snapshotTitle')}
-          >
-            {t('accounts.snapshot')}
+      // 余额与来源放在首行，到期提示固定放在下方并左对齐。
+      <span className="inline-flex max-w-full flex-col items-start gap-1.5">
+        <span className="inline-flex max-w-full flex-wrap items-center gap-1.5">
+          <span className={`text-xs font-medium tabular-nums ${tone}`} title={t('accounts.creditsTitle')}>
+            {fmtNumber(value)}
           </span>
-        ) : (
-          meta &&
-          (meta.cached ? (
+          {fromSnapshot ? (
             <span
-              className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] leading-3 text-amber-600 dark:text-amber-400"
-              title={t('accounts.cacheTitle')}
+              className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] leading-3 text-muted-foreground"
+              title={t('accounts.snapshotTitle')}
             >
-              {meta.cache_age != null ? t('accounts.cacheAge', {n: meta.cache_age}) : t('accounts.cache')}
+              {t('accounts.snapshot')}
             </span>
           ) : (
-            <span
-              className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] leading-3 text-emerald-600 dark:text-emerald-400"
-              title={t('accounts.liveTitle')}
-            >
-              {t('accounts.live')}
-            </span>
-          ))
-        )}
+            meta &&
+            (meta.cached ? (
+              <span
+                className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] leading-3 text-amber-600 dark:text-amber-400"
+                title={t('accounts.cacheTitle')}
+              >
+                {meta.cache_age != null ? t('accounts.cacheAge', {n: meta.cache_age}) : t('accounts.cache')}
+              </span>
+            ) : (
+              <span
+                className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] leading-3 text-emerald-600 dark:text-emerald-400"
+                title={t('accounts.liveTitle')}
+              >
+                {t('accounts.live')}
+              </span>
+            ))
+          )}
+        </span>
         <CreditCountdown expiries={fromSnapshot ? undefined : meta?.expiries} />
         {/* 今天获取了多少：紧跟在余额后面，因为它回答的是「这一列的数字今天长了多少」。
             余额本身是**存量**（被调用消耗会掉），这个数字是**增量**（只算增加），
@@ -1454,6 +1466,7 @@ export default function AccountsPage() {
 
   return (
     <div className="flex flex-col gap-4 md:gap-6" aria-busy={isRefreshing}>
+      <AccountRiskWarnings upstreamId={groupId} />
       <PageHeader
         stacked
         title={t('accounts.title')}
@@ -1823,10 +1836,10 @@ export default function AccountsPage() {
               {availabilityOf(a) === 'disabled' && (a.disabled_reason || isAdmin) && (
                 <div className="text-[11px] leading-4 text-rose-600 dark:text-rose-400">
                   {a.disabled_reason
-                    ? t('accounts.disabledReason', {reason: String(a.disabled_reason)})
+                    ? t('accounts.disabledReason', {reason: disabledReasonText(a)})
                     : t('accounts.badgeDisabled')}
                   {isAdmin && (
-                    <span className="text-muted-foreground"> · {reloginHint}</span>
+                    <span className="text-muted-foreground"> · {isAccountBanned(a) ? t('accounts.bannedHint') : reloginHint}</span>
                   )}
                 </div>
               )}
@@ -1904,9 +1917,7 @@ export default function AccountsPage() {
                   <div className="flex flex-wrap items-center gap-1.5">
                     {renderStatus(a)}
                   </div>
-                  {/* 模型限流/缺模的提示放在状态**下面**另起一行：原先它与状态徽章
-                      挤在同一个 flex 行里，长模型名会把这一列撑宽、盖住右侧 UID 列
-                      （issue #313）。整行宽度给它，长名字也能读全。 */}
+                  {/* 状态与模型受限入口分行显示，详情点击展开。 */}
                   {renderModelLimit(a) && (
                     <div className="mt-1 max-w-full">{renderModelLimit(a)}</div>
                   )}
@@ -2063,6 +2074,11 @@ export default function AccountsPage() {
         onOpenChange={(open) => { if (!open) setCoolingTarget(null); }}
         onSuccess={reloadAll}
         upstreamId={groupId}
+      />
+      <AccountModelLimitsDialog
+        account={modelLimitTarget}
+        open={modelLimitTarget !== null}
+        onOpenChange={(open) => { if (!open) setModelLimitTarget(null); }}
       />
       <AccountTaskDialog
         account={taskTarget}

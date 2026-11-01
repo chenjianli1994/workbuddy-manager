@@ -21,6 +21,7 @@ from ..services import (
     taskrun, tencent, wb2api,
 )
 from ..services.realm import realm_of, supports_checkin
+from ..services import taskpacing
 
 logger = logging.getLogger('workbuddy.accounts')
 
@@ -888,9 +889,8 @@ _revive_tasks: set[asyncio.Task] = set()
 async def _revive_after_login(uid: str, group: dict) -> None:
     """登录成功后的后台收尾：等账号入池，若仍被系统禁用就自动解除。
 
-    **为什么重新登录应当自动恢复**：登录在语义上就是「刷新账号状态」—— 用户重新
-    授权了一次，凭证是全新的，上游那句「需重新登录」的禁用理由已经消失，没有道理
-    还让它留在池外。上游自己不做这件事（upsert 只换凭证），所以由面板补上。
+    新凭证可修复会话失效，但不能解除腾讯侧账号封禁。统一交给 revive_account
+    再次核对当前状态：拒绝封禁账号，只恢复仍可通过登录修复的系统禁用。
     """
     base_url = group.get('base_url')
     api_key = upstreamsvc.forward_api_key(group)
@@ -984,8 +984,7 @@ def _save_and_finish(result: dict, realm_of_result: str, region_msg: str,
     # 「登录成功却要等 20-30 秒」。详见 reload.request_reload_or_restart。
     reload.request_reload_or_restart(str(result.get('uid') or ''),
                                      upstream=_reload_target(group))
-    # 重新登录 = 刷新账号状态：若它此前被系统禁用（12153 连败 / 11140 被封），
-    # 这时后台自动解除 —— 否则「重新登录」救不回账号，用户报的就是这条。
+    # 登录后尝试恢复会话失效导致的系统禁用；revive_account 会拒绝上游封禁账号。
     _schedule_revive_after_login(str(result.get('uid') or ''), group)
 
     return {
@@ -999,7 +998,7 @@ def _save_and_finish(result: dict, realm_of_result: str, region_msg: str,
     }
 
 
-def _auth_dict(raw: dict) -> dict:
+def _auth_dict(raw: dict, directory: Path | None = None) -> dict:
     """把授权文件内容整理成探测 / 查询积分所需的字段（含版本，供端点分派）。
 
     device_token 是**每号**的设备风控 token（auth 文件顶层 device_token 键，
@@ -1013,6 +1012,7 @@ def _auth_dict(raw: dict) -> dict:
     acct = raw.get('account') or {}
     auth = raw.get('auth') or {}
     return {
+        '_risk_auth_dir': str(directory or config.AUTH_DIR),
         'access_token': auth.get('accessToken', ''),
         'uid': acct.get('uid', ''),
         'nickname': str(acct.get('nickname') or ''),
@@ -1067,7 +1067,8 @@ async def accounts_import(
 @router.post('/accounts/{filename}/checkin')
 async def account_checkin(filename: str, upstream_id: int | None = Query(None),
                           user: dict = Depends(security.require_admin)) -> dict:
-    raw = _load(filename, _require_dir(_group(upstream_id)))
+    base_dir = _require_dir(_group(upstream_id))
+    raw = _load(filename, base_dir)
     acct = raw.get('account') or {}
     auth = raw.get('auth') or {}
     token = auth.get('accessToken', '')
@@ -1095,6 +1096,7 @@ async def account_checkin(filename: str, upstream_id: int | None = Query(None),
 
     # 传完整 auth dict：billing 域要带 X-User-Id 等身份头（对齐上游 BillingHeaders）
     code, message = await tencent.checkin({
+        '_risk_auth_dir': str(base_dir),
         'access_token': token,
         'uid': uid,
         'enterprise_id': str(acct.get('enterpriseId') or ''),
@@ -1117,7 +1119,7 @@ async def account_checkin(filename: str, upstream_id: int | None = Query(None),
         # 签到会改变余额，先失效缓存再查实时值
         creditsvc.invalidate(uid)
         _, credits, _, _, _, expiries = await creditsvc.get_credits(
-            _auth_dict(raw), nickname=str(acct.get('nickname') or ''),
+            _auth_dict(raw, base_dir), nickname=str(acct.get('nickname') or ''),
         )
         # 刚签完这一下的余额刚记进流水，今日获取要跟着一起回，否则界面上是
         # 「余额涨了、今日还是旧的」
@@ -1147,9 +1149,10 @@ async def account_credits(
     force=true 可绕过缓存强制查询。
     expiries: [{'at': epoch 秒, 'amount': 额度}]，按到期时间升序，只含仍有余额的套餐。
     """
-    raw = _load(filename, _require_dir(_group(upstream_id)))
+    base_dir = _require_dir(_group(upstream_id))
+    raw = _load(filename, base_dir)
     acct = raw.get('account') or {}
-    auth = _auth_dict(raw)
+    auth = _auth_dict(raw, base_dir)
     ok, value, message, cached, age, expiries = await creditsvc.get_credits(
         auth, force=force, nickname=str(acct.get('nickname') or ''),
     )
@@ -1280,7 +1283,7 @@ async def refresh_all_credits(
         # 冷启动时这才是真正要限流的窗口。
         async with sem:
             ok, value, message, cached, age, expiries = await creditsvc.get_credits(
-                _auth_dict(raw), force=force, nickname=str(acc.get('nickname') or ''),
+                _auth_dict(raw, base_dir), force=force, nickname=str(acc.get('nickname') or ''),
             )
         return acc['uid'], value if ok else None, message, cached, age, expiries
 
@@ -1389,6 +1392,7 @@ async def checkin_all(upstream_id: int | None = Query(None),
             # 瞬时 10001（上游短时限流）在 sem 内退避重试：放掉信号量再睡会让
             # 其他账号涌入，重新制造并发峰值（issue #256）。
             code, message = await _checkin_with_retry({
+                '_risk_auth_dir': str(base_dir),
                 'access_token': token,
                 'uid': str((raw.get('account') or {}).get('uid') or uid),
                 'enterprise_id': str((raw.get('account') or {}).get('enterpriseId') or ''),
@@ -1405,7 +1409,12 @@ async def checkin_all(upstream_id: int | None = Query(None),
             creditsvc.invalidate(uid)
         return {'nickname': nickname, 'ok': ok, 'code': code, 'message': message}
 
-    results = await asyncio.gather(*(one(a) for a in accounts)) if accounts else []
+    results = await taskpacing.run_accounts(
+        'checkin', accounts, one,
+        needs_request=lambda a: (a.get('uid') not in done_today
+                                 and a.get('checkin_supported') is not False
+                                 and not a.get('invalid_reason')),
+    )
     # 两类账号都不进 `total` 分母，各自单独报数：
     #   · skipped：国际版没有签到体系，既不会成功也不是失败。算进 total 会显示成
     #     「5/6 成功」，用户以为漏签了一个号、反复去点——而它永远是「已跳过」。
@@ -1835,12 +1844,13 @@ def upstream_logs(limit: int = 200, user: dict = Depends(security.current_user))
 @router.post('/accounts/{filename}/test')
 async def account_test(filename: str, upstream_id: int | None = Query(None),
                        user: dict = Depends(security.require_admin)) -> dict:
-    raw = _load(filename, _require_dir(_group(upstream_id)))
+    base_dir = _require_dir(_group(upstream_id))
+    raw = _load(filename, base_dir)
     # 探测需要 uid / enterpriseId / domain 以复刻上游请求头，
     # device_token 用于 X-Device-Token（上游 chat 域同样注入）。
     # 入参口径与「校验凭证」批量端点共用 `credcheck.probe_payload`：两处各拼一份，
     # 「测试」说通了而「校验凭证」说掉线只是时间问题。
-    ok, message = await tencent.probe_account(credcheck.probe_payload(raw))
+    ok, message = await tencent.probe_account(credcheck.probe_payload(raw, base_dir))
     # 顺手落库：手动测一次就等于替这个号做了一次体检，界面上的「已掉线」据此更新。
     # 只记**确定**的结果 —— 超时/代理故障不算掉线（见 credcheck 模块注释）。
     status = credcheck.classify(ok, message)
@@ -1873,7 +1883,7 @@ async def verify_credentials(upstream_id: int | None = Query(None),
             raw = _load(name, base_dir)
         except HTTPException:
             continue  # 读不出来的文件交给列表去报「文件有问题」，这里只做体检
-        entries.append({'file': name, 'raw': raw})
+        entries.append({'file': name, 'raw': raw, 'dir': base_dir})
     results = await credcheck.verify(entries)
     return credcheck.summarize(results)
 
@@ -1961,6 +1971,7 @@ async def probe_models(body: dict = Body(...),
             'nickname': str(acct.get('nickname') or ''),
             'realm': realm_of(auth),
             'auth': {
+                '_risk_auth_dir': str(base_dir),
                 'access_token': auth.get('accessToken', ''),
                 'uid': str(acct.get('uid') or ''),
                 'enterprise_id': str(acct.get('enterpriseId') or ''),
@@ -2046,6 +2057,7 @@ async def _refresh_one_token(filename: str, base_dir: Path) -> dict:
                 'nickname': nickname, 'uid': uid, 'expires_at': None}
 
     ok, message, fields = await tencent.refresh_token({
+        '_risk_auth_dir': str(base_dir),
         'access_token': auth.get('accessToken', ''),
         'refresh_token': auth.get('refreshToken', ''),
         'uid': uid,
@@ -2259,6 +2271,7 @@ async def claim_compensation_all(upstream_id: int | None = Query(None),
                     'message': '无有效 accessToken'}
         # 传完整 auth dict：billing 域要带 X-User-Id 等身份头（与签到同口径）
         self_auth = {
+            '_risk_auth_dir': str(base_dir),
             'access_token': token,
             'uid': str((raw.get('account') or {}).get('uid') or uid),
             'enterprise_id': str((raw.get('account') or {}).get('enterpriseId') or ''),
@@ -2276,7 +2289,10 @@ async def claim_compensation_all(upstream_id: int | None = Query(None),
             status, credit, message = await tencent.claim_compensation(self_auth, realm)
         return {'nickname': nickname, 'status': status, 'credit': credit, 'message': message}
 
-    results = await asyncio.gather(*(one(a) for a in accounts)) if accounts else []
+    results = await taskpacing.run_accounts(
+        'compensation', accounts, one,
+        needs_request=lambda a: supports_checkin(realm_of(a)) and not a.get('invalid_reason'),
+    )
     # 分母只算**真的发了请求**的账号：already / skipped 既不是成功也不是失败，
     # 算进 total 会让界面显示成「5/6 成功」，用户以为有个号没领到（与签到同口径）。
     tried = [r for r in results if r['status'] in ('claimed', 'nothing', 'failed')]

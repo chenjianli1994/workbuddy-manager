@@ -19,9 +19,10 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Iterable
 
-from server import db
+from server import config, db
 from server.services import tencent
 
 # 并发上限：探测是到腾讯的一次轻量 GET，但本机经 TUN 出网、且面板是单进程 uvicorn，
@@ -35,23 +36,31 @@ _INVALID_MARKERS = ('code=401', '401 unauthorized', '401 authorization required'
                     '凭证已失效', 'token 已失效')
 
 
-def probe_payload(raw: dict) -> dict:
+def probe_payload(raw: dict, directory: Path | None = None) -> dict:
     """从账号文件拼出探测入参。
 
     与 `routers/accounts.py::account_test` 共用同一份口径（uid / enterpriseId /
     domain / realm 用来复刻上游请求头，device_token 走 `X-Device-Token`）——
     两处各拼一份的话，测试按钮说「通了」而体检说「掉线」只是时间问题。
+
+    字段与 `routers/accounts.py::_auth_dict` **同构**（改一处必须改两处）：
+    `_risk_auth_dir` 是上游「风控暂停」查表的键（`tencent.probe_account` 见它才
+    查 `accountrisk.paused`），缺了它面板探测就会绕过暂停、撞墙重试；
+    `nickname` / `proxy_session` 供旧版线路地址里的 `{account}` 会话模板算会话名。
     """
     acct = raw.get('account') or {}
     auth = raw.get('auth') or {}
     return {
+        '_risk_auth_dir': str(directory or config.AUTH_DIR),
         'access_token': auth.get('accessToken', ''),
         'uid': acct.get('uid', ''),
+        'nickname': str(acct.get('nickname') or ''),
         'enterprise_id': acct.get('enterpriseId', ''),
         'domain': auth.get('domain', ''),
         'realm': auth.get('realm'),
         'device_token': str(raw.get('device_token') or ''),
         'proxy': str(raw.get('proxy') or ''),
+        'proxy_session': str(raw.get('proxy_session') or ''),
     }
 
 
@@ -72,9 +81,10 @@ async def _one(sem: asyncio.Semaphore, entry: dict) -> dict:
     raw = entry['raw']
     uid = str((raw.get('account') or {}).get('uid') or '')
     nickname = str((raw.get('account') or {}).get('nickname') or '')
+    directory = entry.get('dir')
     async with sem:
         try:
-            ok, message = await tencent.probe_account(probe_payload(raw))
+            ok, message = await tencent.probe_account(probe_payload(raw, directory))
         except Exception as exc:  # noqa: BLE001 —— 探测失败不能中断整批
             ok, message = False, f'{type(exc).__name__}: {exc}'
     status = classify(ok, message)
@@ -90,7 +100,8 @@ async def _one(sem: asyncio.Semaphore, entry: dict) -> dict:
 async def verify(entries: Iterable[dict], concurrency: int = _CONCURRENCY) -> list[dict]:
     """并发探测一批账号，并把**确定性**结果写进 `account_credentials`。
 
-    `entries` 每项形如 `{'file': 'workbuddy-xxx.json', 'raw': {...上游账号文件...}}`。
+    `entries` 每项形如 `{'file': 'workbuddy-xxx.json', 'raw': {...上游账号文件...}}`，
+    可选 `'dir'`（该账号所属分组的 auth 目录，供风控暂停查表）。
     返回逐账号结果（含 `unknown`），调用方据此报「成功 N / 掉线 M / 没测准 K」。
     """
     sem = asyncio.Semaphore(max(1, concurrency))
