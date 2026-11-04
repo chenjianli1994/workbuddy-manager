@@ -184,8 +184,11 @@ def _parse(row) -> dict:
         'created_at': row['created_at'],
         'last_used_at': row['last_used_at'],
         # 明文是否还留在库里：历史密钥（本列引入前建的）只有哈希，拿不回来了。
-        # 界面据此决定「复制」是直接复制还是提示重新生成 —— 只给布尔，不泄露值。
-        'recoverable': row['key_plain'] is not None,
+        # 官方 v2.11.9 把这一列定成 `NOT NULL DEFAULT ''`，所以「没有明文」是空串
+        # 而不是 NULL —— 判据必须用真值，`is not None` 会一律判成有。
+        # 红包密钥的明文另存在 `red_packet_shares.token`，`reveal_key` 会去兜底，
+        # 所以那种情况也算「能取回」，否则界面会白白提示用户去重建。
+        'recoverable': bool(str(row['key_plain'] or '').strip()) or bool(dict(row).get('packet_id')),
     }
 
 
@@ -225,9 +228,10 @@ def create_key(
 ) -> dict:
     """创建一个密钥。返回含**明文 token** 的字典。
 
-    库里同时留一份明文（`key_plain`），供管理员事后在列表里点「复制」——
-    只存哈希的话，建完关掉弹窗就再也拿不到自己的密钥了（用户原话）。
-    明文不随列表下发，只在 /api/keys/{id}/reveal 里单独取、且每次都记审计。
+    明文**存两份**：`key_hash`（网关校验用，明文永不参与比对）与 `key_plain`
+    （管理端「再次查看 / 复制」用，见 `reveal_key`）。为什么后者也存、代价是什么，
+    写在 db.py 那张表的列注释里。只存哈希的话，建完关掉弹窗就再也拿不到自己的
+    密钥了（用户原话）。明文不随列表下发，只在取回接口里单独给、且每次都记审计。
 
     `_conn`：传入一个**已开启事务**的连接时，本函数在它上面执行且**不自行提交**，
     由调用方负责 commit/rollback。红包（`redpacket.create_packet`）用它来保证
@@ -244,7 +248,7 @@ def create_key(
     args = (
         name,
         _hash(token),
-        token,          # 明文另存一份，供管理员事后「复制」（见 _parse 的 recoverable）
+        token,          # 明文另存一份，供管理端「再次查看 / 复制」（见 _parse 的 recoverable）
         token[:12],
         expires_at,
         max_ips,
@@ -263,8 +267,32 @@ def create_key(
         key_id = db.execute(sql, args)
         row = db.query_one('SELECT * FROM api_keys WHERE id = ?', (key_id,))
     out = _parse(row)
-    out['key'] = token  # 仅此一次返回明文
+    out['key'] = token  # 创建响应里直接给出，界面不必再调一次 reveal
     return out
+
+
+def reveal_key(key_id: int) -> dict | None:
+    """取回一把密钥的明文（供「再复制一次」）。密钥不存在返回 None。
+
+    `key` 为空串 = 取不回来（存量密钥，那时只存哈希）；判断归调用方，因为
+    「取不回来」与「没有这把密钥」要给两种不同的提示（409 / 404）。
+
+    **这是唯一输出明文的地方**（除创建响应之外）——列表、日志、审计都不能带它。
+    红包密钥有兜底：它们创建时就把明文写进了 `red_packet_shares.token`
+    （见 db.py 那张表），所以即便 `key_plain` 是空的也能从那里取回 —— 否则
+    「红包发的密钥取不回、手工建的能取回」会让人以为功能坏了。
+    """
+    row = db.query_one('SELECT id, name, prefix, key_plain FROM api_keys WHERE id = ?',
+                       (key_id,))
+    if not row:
+        return None
+    plain = str(row['key_plain'] or '')
+    if not plain:
+        share = db.query_one("SELECT token FROM red_packet_shares WHERE key_id = ? "
+                             "AND token <> '' LIMIT 1", (key_id,))
+        plain = str(share['token']) if share else ''
+    return {'id': row['id'], 'name': row['name'] or '', 'prefix': row['prefix'] or '',
+            'key': plain}
 
 
 def update_key(key_id: int, patch: dict) -> dict | None:
@@ -304,15 +332,27 @@ def update_key(key_id: int, patch: dict) -> dict | None:
 
 
 def reveal_key(key_id: int) -> dict | None:
-    """取出某把密钥的明文，供管理员复制。
+    """取回一把密钥的明文（供「再复制一次」）。密钥不存在返回 None。
 
-    只给管理员用、且每次调用都要审计 —— 库里能还原明文这件事本身需要留痕。
-    `key` 为 None 表示这条是「只有哈希」的历史密钥，救不回来，界面应提示重新生成。
+    `key` 为空串 = 取不回来（存量密钥，那时只存哈希）；判断归调用方，因为
+    「取不回来」与「没有这把密钥」要给两种不同的提示（409 / 404）。
+
+    **这是唯一输出明文的地方**（除创建响应之外）——列表、日志、审计都不能带它。
+    红包密钥有兜底：它们创建时就把明文写进了 `red_packet_shares.token`
+    （见 db.py 那张表），所以即便 `key_plain` 是空的也能从那里取回 —— 否则
+    「红包发的密钥取不回、手工建的能取回」会让人以为功能坏了。
     """
-    row = db.query_one('SELECT id, prefix, key_plain FROM api_keys WHERE id = ?', (key_id,))
+    row = db.query_one('SELECT id, name, prefix, key_plain FROM api_keys WHERE id = ?',
+                       (key_id,))
     if not row:
         return None
-    return {'id': row['id'], 'prefix': row['prefix'], 'key': row['key_plain']}
+    plain = str(row['key_plain'] or '')
+    if not plain:
+        share = db.query_one("SELECT token FROM red_packet_shares WHERE key_id = ? "
+                             "AND token <> '' LIMIT 1", (key_id,))
+        plain = str(share['token']) if share else ''
+    return {'id': row['id'], 'name': row['name'] or '', 'prefix': row['prefix'] or '',
+            'key': plain}
 
 
 def rotate_key(key_id: int) -> dict | None:

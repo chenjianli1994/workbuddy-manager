@@ -530,10 +530,18 @@ export const keyApi = {
   update: (id: number, body: Partial<ApiKey>) => patch<ApiKey>(`/api/keys/${id}`, body),
   remove: (id: number) => del<{ok: boolean}>(`/api/keys/${id}`),
   resetUsage: (id: number) => post<{ok: boolean}>(`/api/keys/${id}/reset-usage`),
-  // 事后复制：明文没随列表下发，点复制时单独取一次（每次都在后端记审计）。
-  reveal: (id: number) => get<{id: number; prefix: string; key: string | null}>(`/api/keys/${id}/reveal`),
   // 换发：历史密钥只存了哈希，想再拿到明文只能原地换一个新值。
   rotate: (id: number) => post<{id: number; key: string; prefix: string}>(`/api/keys/${id}/rotate`),
+  /**
+   * 取回一把已创建密钥的明文（「再复制一次」）。
+   *
+   * 面板现在把明文也存了一份（只为这一下；网关校验仍走哈希）。这条接口要求
+   * **会话管理员**，且每次调用都写一条审计日志——列表只回前缀，只能在这里拿。
+   * 存量密钥（保存明文之前的版本）回 409；本机另有「换发」可原地换值，界面据此
+   * 提示用户二选一。
+   */
+  reveal: (id: number) => post<{id: number; name: string; prefix: string; key: string}>(
+    `/api/keys/${id}/reveal`),
   /**
    * 检查模型白名单里哪些名字匹配不到已知模型（issue #46）。
    *

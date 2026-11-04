@@ -1216,7 +1216,7 @@
     "realmUnsetTitle": "Created before edition pinning existed, so both editions can use it. Edit the key to pick one.",
     "copyLegacy": "This key can't be shown again",
     "newKey": "New key",
-    "createdDesc": "Copy it now — once this dialog closes the full key cannot be shown again",
+    "createdDesc": "Keep it safe. You can show it again later from the list",
     "badgeDisabled": "Disabled",
     "importHintDeeplink": "Hands the config to cc-switch itself: it shows its own confirmation dialog — click Import there. It will not be closed and its database is left untouched.",
     "importDeeplinkNote": "Click Import in the cc-switch window and it takes effect there.",
@@ -1251,7 +1251,10 @@
     "detectFound": "Client located",
     "copyDone": "Copied",
     "upstreamLabel": "Upstream (account pool group)",
-    "endpointHint": "Every key shares this one address. The upstream binding only decides which pool the panel forwards to; the address your client uses never changes."
+    "endpointHint": "Every key shares this one address. The upstream binding only decides which pool the panel forwards to; the address your client uses never changes.",
+    "keyCopied": "Key copied",
+    "revealTitle": "Show key",
+    "revealDesc": "The browser blocked automatic copying — select and copy it manually. Every reveal is written to the audit log."
   },
   "models": {
     "title": "Models",
@@ -2207,6 +2210,8 @@
     "retryAt": "Next retry allowed:",
     "resume": "Reviewed — clear protection",
     "resumed": "Protection cleared; other restrictions preserved",
-    "repeatCount": "Rapid repeat throttles after expiry: {n}"
+    "repeatCount": "Rapid repeat throttles after expiry: {n}",
+    "collapse": "Collapse",
+    "expand": "Expand"
   }
 }

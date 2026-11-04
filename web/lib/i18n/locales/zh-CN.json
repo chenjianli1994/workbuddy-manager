@@ -983,7 +983,7 @@
     "realmUnsetTitle": "该密钥创建于「限定版本」功能之前，目前两版都能调用。编辑它即可选定一个版本。",
     "copyLegacy": "这条密钥的原值取不回来了",
     "newKey": "新建密钥",
-    "createdDesc": "请立即复制保存，关闭后将无法再次查看完整密钥",
+    "createdDesc": "请妥善保存。之后可以在列表里点「查看密钥」再看一次",
     "badgeDisabled": "已停用",
     "importHintDeeplink": "会把配置交给 cc-switch 自己导入：它那边会弹一个确认框，你点一下「导入」即可。不会关闭它，也不会改它的数据库。",
     "importDeeplinkNote": "请到 cc-switch 的窗口里点一下「导入」，它就会写入并生效。",
@@ -1018,7 +1018,10 @@
     "detectFound": "已找到客户端的位置",
     "copyDone": "已复制",
     "upstreamLabel": "上游（账号池分组）",
-    "endpointHint": "所有密钥共用这一个地址；「上游」只决定面板把请求转发到哪套号池，不改变客户端要连的地址。"
+    "endpointHint": "所有密钥共用这一个地址；「上游」只决定面板把请求转发到哪套号池，不改变客户端要连的地址。",
+    "keyCopied": "已复制密钥",
+    "revealTitle": "查看密钥",
+    "revealDesc": "浏览器拦截了自动复制，请手动选中复制。每次查看都会记入审计日志。"
   },
   "models": {
     "title": "模型中心",
@@ -1947,6 +1950,8 @@
     "retryAt": "允许重试时间：",
     "resume": "已复核，解除保护暂停",
     "resumed": "保护暂停已解除；其他限制保持原状",
-    "repeatCount": "恢复后短时重复限流：{n} 次"
+    "repeatCount": "恢复后短时重复限流：{n} 次",
+    "collapse": "收起",
+    "expand": "展开"
   }
 }

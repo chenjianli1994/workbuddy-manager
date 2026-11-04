@@ -68,13 +68,17 @@ class KeyRevealTest(unittest.TestCase):
         self.assertTrue(row['recoverable'])
 
     def test_legacy_key_cannot_be_revealed(self) -> None:
-        """功能引入前建的密钥只有哈希 —— 取回 None，recoverable 为假。"""
+        """功能引入前建的密钥只有哈希 —— 取回空串，recoverable 为假。
+
+        官方 v2.11.9 把 `key_plain` 定成 `NOT NULL DEFAULT ''`，所以「没有明文」
+        是空串而不是 NULL；接口层据此回 409（不是 404，行还在）。
+        """
         created = self._new('reveal-legacy')
-        db.execute('UPDATE api_keys SET key_plain = NULL WHERE id = ?', (created['id'],))
+        db.execute("UPDATE api_keys SET key_plain = '' WHERE id = ?", (created['id'],))
 
         found = keysvc.reveal_key(created['id'])
         self.assertIsNotNone(found, '行还在，只是没有明文')
-        self.assertIsNone(found['key'])
+        self.assertEqual(found['key'], '')
         row = [k for k in keysvc.list_keys() if k['id'] == created['id']][0]
         self.assertFalse(row['recoverable'])
 
