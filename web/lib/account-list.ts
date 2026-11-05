@@ -20,16 +20,20 @@ import type {AvailabilityGroup} from './account-status';
 export type SortKey =
   /** 后端返回的顺序（分组内的自然顺序），不动 */
   | 'default'
-  /** 剩余有效期少的在前 —— 找「快过期、该去刷新令牌」的账号 */
+  /** 按剩余有效期排序 */
   | 'remain'
-  /** 积分最快到期的在前 —— 找「这笔钱马上要作废、该先花掉」的账号。
-   *  **没有积分到期数据的排最后**（积分套餐永不过期、或还没查到） */
-  | 'expiring'
-  /** 积分少的在前 —— 找「快没积分」的账号。**没有积分数据的排最后** */
-  | 'credits'
-  /** 最近被调用过的在前 —— 看「哪些号在扛流量、哪些号一整天没接过活」。
-   *  **没有调用记录的排最后** */
-  | 'recent';
+    /** 积分最快到期的在前 —— 找「这笔钱马上要作废、该先花掉」的账号。
+     *  **没有积分到期数据的排最后**（积分套餐永不过期、或还没查到） */
+    | 'expiring'
+    /** 积分少的在前 —— 找「快没积分」的账号。**没有积分数据的排最后** */
+    | 'credits'
+    /** 最近被调用过的在前 —— 看「哪些号在扛流量、哪些号一整天没接过活」。
+     *  **没有调用记录的排最后** */
+    | 'recent'
+    /** 按本面板记录的添加时间排序；未知历史时间的始终排最后 */
+    | 'added';
+
+  export type SortDirection = 'asc' | 'desc';
 
 /** 状态筛选值；`'all'` = 不按状态筛 */
 export type GroupFilter = AvailabilityGroup | 'all';
@@ -42,6 +46,7 @@ export interface ListQuery {
   group: GroupFilter;
   /** 排序 */
   sort: SortKey;
+  direction?: SortDirection;
 }
 
 /**
@@ -112,49 +117,63 @@ export function schedulingOn(a: Account): boolean {
   return !(a.disabled_by_panel === true || a.manual_disabled === true || a.disabled === true);
 }
 
-/** 按排序键给出比较器；`default` 不走这里（保持后端顺序） */
+/**
+ * 排序键 → 取比较用的数值；`null` 表示「没有数据」，始终排最后。
+ *
+ * 四种「没有数据」都不许用 0 冒充：`0` 在升序里排最前、在降序里排最后，两种
+ * 都会把「不知道」伪装成「就是最小值」，症状是「列表说某账号 1970 年调用过」。
+ */
+function sortValueOf(
+  sort: Exclude<SortKey, 'default'>,
+  a: Account,
+  deps: SelectDeps,
+): number | null {
+  // 令牌到期时间：`expires_at === 0` 表示后端没给到期信息，不是「刚过期」。
+  if (sort === 'remain') return a.expires_at === 0 ? null : a.remain_seconds;
+  // 积分最快到期的在前。同样**没有数据的排最后**——那不是「明天就作废」，
+  // 而是「积分套餐永不过期」或「还没查到」，排到最前面会把用户赶去浪费积分。
+  if (sort === 'expiring') return deps.creditExpiryOf(a);
+  // 积分少的在前。**没有积分数据的排最后**——那不是 0 分，不能当成「余额耗尽」
+  // 混进最前面（与模型中心按倍率排序同一口径）。
+  if (sort === 'credits') return deps.creditOf(a);
+  // 最近被调用过的在前（默认降序）。没有记录的排最后 —— 那不是「很久以前调用过」，
+  // 而是我们不知道（日志只留 90 天）。
+  if (sort === 'recent') return lastCalledOf(a);
+  // 添加时间：`0`/负值/非数字都算「未知历史时间」（升级前的存量账号没有记录）。
+  const added = a.added_at;
+  return typeof added === 'number' && Number.isFinite(added) && added > 0 ? added : null;
+}
+
+/**
+ * 排序方向。默认方向按语义定：「最近调用」「最新添加」看降序（大的时间戳在前），
+ * 其余看升序。显式传了 `direction` 就以调用方为准。
+ */
+function directionOf(query: ListQuery): SortDirection {
+  if (query.direction) return query.direction;
+  return query.sort === 'added' || query.sort === 'recent' ? 'desc' : 'asc';
+}
+
+/**
+ * 按排序键给出比较器；`default` 不走这里（保持后端顺序）。
+ *
+ * 未知值（`null`、`NaN`、`Infinity`）一律排最后，**与方向无关**：升序时「没有
+ * 数据」不该排第一，降序时也不该因为翻向就跑到最前面。
+ */
 function comparatorFor(
   sort: Exclude<SortKey, 'default'>,
   deps: SelectDeps,
+  direction: SortDirection = 'asc',
 ): (a: Account, b: Account) => number {
-  if (sort === 'remain') return (a, b) => a.remain_seconds - b.remain_seconds;
-
-  // 积分快到期的在前。同样**没有数据的排最后**——那不是「明天就作废」，
-  // 而是「积分套餐永不过期」或「还没查到」，排到最前面会把用户赶去浪费积分。
-  if (sort === 'expiring') {
-    return (a, b) => {
-      const ea = deps.creditExpiryOf(a);
-      const eb = deps.creditExpiryOf(b);
-      if (ea === null && eb === null) return 0;
-      if (ea === null) return 1;
-      if (eb === null) return -1;
-      return ea - eb;
-    };
-  }
-
-  // 最近被调用过的在前（**降序**：大的时间戳在前）。
-  // 没有记录的排最后 —— 那不是「很久以前调用过」，而是我们不知道（日志只留 90 天）。
-  // 用 0 冒充会让它们排到最前面，看着像刚刚才被调用过，与事实相反。
-  if (sort === 'recent') {
-    return (a, b) => {
-      const ta = lastCalledOf(a);
-      const tb = lastCalledOf(b);
-      if (ta === null && tb === null) return 0;
-      if (ta === null) return 1;
-      if (tb === null) return -1;
-      return tb - ta;
-    };
-  }
-
-  // 积分少的在前。**没有积分数据的排最后**——那不是 0 分，不能当成「余额耗尽」
-  // 混进最前面（与模型中心按倍率排序同一口径）。
+  const dir = direction === 'desc' ? -1 : 1;
   return (a, b) => {
-    const ca = deps.creditOf(a);
-    const cb = deps.creditOf(b);
-    if (ca === null && cb === null) return 0;
-    if (ca === null) return 1;
-    if (cb === null) return -1;
-    return ca - cb;
+    const va = sortValueOf(sort, a, deps);
+    const vb = sortValueOf(sort, b, deps);
+    const knownA = va !== null && Number.isFinite(va);
+    const knownB = vb !== null && Number.isFinite(vb);
+    if (!knownA && !knownB) return 0;
+    if (!knownA) return 1;
+    if (!knownB) return -1;
+    return dir * (va - vb);
   };
 }
 
@@ -181,12 +200,11 @@ export function selectAccounts(
     (a) =>
       (query.group === 'all' || deps.groupOf(a) === query.group) && matchesQuery(a, query.q),
   );
-
   const on = rows.filter((a) => schedulingOn(a));
   const off = rows.filter((a) => !schedulingOn(a));
   if (query.sort === 'default') return [...on, ...off];
 
-  const cmp = comparatorFor(query.sort, deps);
+  const cmp = comparatorFor(query.sort, deps, directionOf(query));
   return [...on.sort(cmp), ...off.sort(cmp)];
 }
 

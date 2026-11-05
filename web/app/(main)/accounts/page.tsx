@@ -18,6 +18,8 @@ import {
   ChevronRight,
   Search,
   ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
   RotateCcw,
   Snowflake,
   Sparkles,
@@ -63,6 +65,7 @@ import {
   selectAccounts,
   type GroupFilter,
   type SortKey,
+  type SortDirection,
 } from '@/lib/account-list';
 import {PageHeader} from '@/components/common/layout/PageHeader';
 import {PageSectionTabs} from '@/components/common/layout/PageSectionTabs';
@@ -167,9 +170,11 @@ export default function AccountsPage() {
    */
   const [q, setQ] = useState('');
   const [statusGroup, setStatusGroup] = useState<GroupFilter>('all');
-  // 默认按「最近被调用过的在前」：这一列回答的是「谁在扛流量、谁已经歇了」，
-  // 也是打开页面时最想先看到的。想回到后端原序，下拉里切「默认顺序」即可。
+  // 默认按「积分最快到期的在前」：先花掉马上要作废的钱。想回到后端原序，
+  // 下拉里切「默认顺序」即可。方向状态由官方引入（升/降序切换按钮），
+  // 默认值与各排序键的语义方向一致（`expiring` 升序 = 最快到期在前）。
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
+  const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
   const [page, setPage] = useState(1);
   /**
    * 账号分组（多账号池）：一个分组 = 一套上游实例（账号池）。
@@ -521,7 +526,7 @@ export default function AccountsPage() {
    */
   const filtered = useMemo(
     () =>
-      selectAccounts(visible, {q, group: statusGroup, sort}, {
+      selectAccounts(visible, {q, group: statusGroup, sort, direction: sortDirection}, {
         groupOf,
         creditOf: (a) => liveCredits[a.uid] ?? a.credits ?? null,
         // 最近一笔积分作废时刻（同一账号可能有好几批，取最早的）。
@@ -536,7 +541,7 @@ export default function AccountsPage() {
           return Number.isFinite(min) ? min : null;
         },
       }),
-    [visible, q, statusGroup, sort, liveCredits, creditsMeta],
+      [visible, q, statusGroup, sort, sortDirection, liveCredits, creditsMeta],
   );
 
   const paged = useMemo(() => paginate(filtered, page, PAGE_SIZE), [filtered, page]);
@@ -558,7 +563,8 @@ export default function AccountsPage() {
   function clearListFilters() {
     setQ('');
     setStatusGroup('all');
-    setSort(DEFAULT_SORT);
+      setSort(DEFAULT_SORT);
+      setSortDirection('asc');
     setPage(1);
   }
 
@@ -1776,18 +1782,30 @@ export default function AccountsPage() {
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground" />
-              <Select value={sort} onValueChange={(v) => { setSort(v as SortKey); setPage(1); }}>
+              <Select value={sort} onValueChange={(v) => {
+                setSort(v as SortKey); setSortDirection(v === 'added' || v === 'recent' ? 'desc' : 'asc'); setPage(1);
+              }}>
                 <SelectTrigger className="h-9 w-[150px] bg-background" aria-label={t('accounts.sortLabel')}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="recent">{t('accounts.sortRecent')}</SelectItem>
                   <SelectItem value="remain">{t('accounts.sortRemain')}</SelectItem>
               <SelectItem value="expiring">{t('accounts.sortExpiring')}</SelectItem>
                   <SelectItem value="credits">{t('accounts.sortCredits')}</SelectItem>
-                  <SelectItem value="default">{t('accounts.sortDefault')}</SelectItem>
+                    <SelectItem value="default">{t('accounts.sortDefault')}</SelectItem>
+                    <SelectItem value="added">{t('accounts.sortAdded')}</SelectItem>
                 </SelectContent>
               </Select>
+              {sort !== 'default' && (
+                <Button variant="outline" size="sm" className="h-9 gap-1.5"
+                  aria-label={t('accounts.sortDirectionToggle', {direction: t(sortDirection === 'asc' ? 'accounts.sortAscending' : 'accounts.sortDescending')})}
+                  onClick={() => { setSortDirection(d => d === 'asc' ? 'desc' : 'asc'); setPage(1); }}>
+                  {sortDirection === 'asc' ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />}
+                  {t(sortDirection === 'asc' ? 'accounts.sortAscending' : 'accounts.sortDescending')}
+                </Button>
+              )}
             </div>
           </div>
+          {sort === 'added' && <p className="mt-2 text-xs text-muted-foreground">{t('accounts.sortAddedHint')}</p>}
         </section>
       )}
 

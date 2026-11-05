@@ -1,6 +1,7 @@
 """SQLite 存储层：密钥、日志、用量、IP 规则与全局设置。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -165,6 +166,9 @@ CREATE TABLE IF NOT EXISTS request_logs (
   stream            INTEGER DEFAULT 0,
   -- 本次调用的真实扣费（来自上游 usage.credit）；NULL = 上游未返回，不等于 0
   credit            REAL,
+  -- 按 DeepSeek 官方价估算的费用（元，issue #380）。NULL = 模型未收录价目，
+  -- 或该行写入时价目表里还没有这个模型 —— 界面显示「—」，不显示 0。
+  cost              REAL,
   -- 版本（cn / global）：由请求的模型名前缀判定（上游的路由协议）。
   -- 为什么必须存：界面按版本切换时，日志与统计要跟着切；不存就无法回溯过滤。
   -- NULL = 该字段上线前的历史记录（或模型名无前缀）——按 cn 归类，见 realm_of_model。
@@ -175,6 +179,15 @@ CREATE TABLE IF NOT EXISTS request_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_logs_ts ON request_logs(ts);
 
+-- 一条上游日志只能回填一个请求；消费记录独立于日志行保留，手动清空请求日志
+-- 或重启采集器后也不能把同一事件重新分配给邻近请求。
+CREATE TABLE IF NOT EXISTS request_account_matches (
+  event_id       TEXT PRIMARY KEY,
+  request_log_id INTEGER NOT NULL UNIQUE,
+  ts             INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_account_matches_ts ON request_account_matches(ts);
+
 CREATE TABLE IF NOT EXISTS usage_daily (
   day               TEXT    NOT NULL,
   key_id            INTEGER NOT NULL,
@@ -184,6 +197,18 @@ CREATE TABLE IF NOT EXISTS usage_daily (
   completion_tokens INTEGER NOT NULL DEFAULT 0,
   -- 当日实际扣费合计（来自上游 usage.credit；上游未返回时不计入）
   credit            REAL    NOT NULL DEFAULT 0,
+  -- 输入侧缓存命中 / 未命中的 token 合计（issue #380）。
+  -- 为什么统计表也要存：费用 = 命中×命中价 + 未命中×未命中价 + 输出×输出价，
+  -- 而命中价与未命中价差约 50 倍，只有 prompt_tokens 一个数算不出费用。
+  -- 上游没给这两个字段时保持 0（「未采集」），与「命中 0」在费用上同价，
+  -- 差异由请求日志那三列如实保留。
+  cache_hit_tokens  INTEGER NOT NULL DEFAULT 0,
+  cache_miss_tokens INTEGER NOT NULL DEFAULT 0,
+  -- 按 DeepSeek 官方价估算的费用（元，issue #380）。
+  -- **可空**：NULL = 该行没有可用的价目（模型未收录 / 本列上线前的历史行），
+  -- 界面显示「—」而不是 0 —— 与 credit 那条「NULL 不等于 0」同一个道理。
+  -- 值在写入时算好（当时的价目、当时的峰谷），所以事后调价不会改动历史账。
+  cost              REAL,
   -- 版本（cn / global）；NULL 归 cn。主键含它，使两个版本的同名模型分开累计。
   realm             TEXT    NOT NULL DEFAULT 'cn',
   PRIMARY KEY (day, key_id, model, realm)
@@ -203,6 +228,12 @@ CREATE TABLE IF NOT EXISTS usage_hourly (
   prompt_tokens     INTEGER NOT NULL DEFAULT 0,
   completion_tokens INTEGER NOT NULL DEFAULT 0,
   credit            REAL    NOT NULL DEFAULT 0,
+  -- 与 usage_daily 同名的三列（issue #380）。小时维度也必须存费用：
+  -- 峰谷价按时段分档，只有按小时的行才能算准，按天聚合后再算会把午休与
+  -- 夜间的空闲价摊成高峰价。
+  cache_hit_tokens  INTEGER NOT NULL DEFAULT 0,
+  cache_miss_tokens INTEGER NOT NULL DEFAULT 0,
+  cost              REAL,
   realm             TEXT    NOT NULL DEFAULT 'cn',
   PRIMARY KEY (day, hour, key_id, model, realm)
 );
@@ -267,6 +298,14 @@ CREATE TABLE IF NOT EXISTS account_credentials (
   ok         INTEGER NOT NULL,
   error      TEXT NOT NULL DEFAULT '',
   checked_at INTEGER NOT NULL
+);
+
+-- 本面板实际记录的添加时间；旧账号没有可靠历史时间，不用令牌文件 mtime 冒充。
+CREATE TABLE IF NOT EXISTS account_additions (
+  scope TEXT NOT NULL,
+  uid TEXT NOT NULL,
+  added_at REAL NOT NULL,
+  PRIMARY KEY (scope, uid)
 );
 
 -- 签到 / 保活结果记录。上游只在失败时打日志、成功静默，
@@ -697,6 +736,9 @@ _MIGRATIONS: tuple[tuple[str, str, str], ...] = (
     # 值形如 `昵称(uid8)`，与上游日志里的写法一致；脱敏与截断在写入侧做。
     # NULL = 未关联上（采集不可用、或该条在上游日志里已滚掉），界面显示「—」。
     ('request_logs', 'account', 'TEXT'),
+    # 0 = 本地拒绝，根本没有上游对话日志；NULL = 旧记录，保持兼容。
+    # 不能按 HTTP 状态排除：上游 400/429/503 同样可能已选账号。
+    ('request_logs', 'account_expected', 'INTEGER'),
     # 输入侧命中缓存的 token 数（上游 usage.prompt_cache_hit_tokens）。
     #
     # 为什么值得单独记：prompt_tokens 是**含**缓存的，光看它看不出这次省了
@@ -721,6 +763,18 @@ _MIGRATIONS: tuple[tuple[str, str, str], ...] = (
     # 客户端渠道（issue #233）：UA 归类结果，用于排查「哪类客户端在打冷账号」。
     # 旧记录为 NULL（界面显示「—」），不推断。
     ('request_logs', 'channel', 'TEXT'),
+    # DeepSeek 官方价估算的费用（issue #380）。三张表都要加：
+    #   · request_logs —— 日志页逐条显示；
+    #   · usage_daily / usage_hourly —— 统计页按模型 / 按密钥 / 趋势图求和。
+    # 三处都**可空**：存量行没有费用（那时还没这功能），NULL 表示「算不出」，
+    # 与「确实是 0 元」不同。历史行要补，点统计页的「重建用量」从请求日志重算。
+    ('request_logs', 'cost', 'REAL'),
+    ('usage_daily', 'cache_hit_tokens', 'INTEGER NOT NULL DEFAULT 0'),
+    ('usage_daily', 'cache_miss_tokens', 'INTEGER NOT NULL DEFAULT 0'),
+    ('usage_daily', 'cost', 'REAL'),
+    ('usage_hourly', 'cache_hit_tokens', 'INTEGER NOT NULL DEFAULT 0'),
+    ('usage_hourly', 'cache_miss_tokens', 'INTEGER NOT NULL DEFAULT 0'),
+    ('usage_hourly', 'cost', 'REAL'),
 )
 
 
@@ -802,15 +856,26 @@ def _rebuild_usage_daily_pk(conn: sqlite3.Connection) -> bool:
                   prompt_tokens     INTEGER NOT NULL DEFAULT 0,
                   completion_tokens INTEGER NOT NULL DEFAULT 0,
                   credit            REAL    NOT NULL DEFAULT 0,
+                  -- 缓存两列与费用（issue #380）必须一起建：这张新表**替换**旧表，
+                  -- 漏掉哪一列，迁移完成后那一列就彻底没了（后续写入直接报
+                  -- 「no such column」，而统计是旁路，只会静默失败）。
+                  cache_hit_tokens  INTEGER NOT NULL DEFAULT 0,
+                  cache_miss_tokens INTEGER NOT NULL DEFAULT 0,
+                  cost              REAL,
                   realm             TEXT    NOT NULL DEFAULT 'cn',
                   PRIMARY KEY (day, key_id, model, realm)
                 )
             ''')
             conn.execute('''
                 INSERT OR REPLACE INTO usage_daily_new
-                  (day, key_id, model, requests, prompt_tokens, completion_tokens, credit, realm)
+                  (day, key_id, model, requests, prompt_tokens, completion_tokens, credit,
+                   cache_hit_tokens, cache_miss_tokens, cost, realm)
                 SELECT day, key_id, model, requests, prompt_tokens, completion_tokens,
-                       credit, realm
+                       credit,
+                       -- 旧库没有这两列：给 0（「未采集」），费用保持 NULL（算不出），
+                       -- 而不是 0 元。补历史请用统计页的「重建用量」。
+                       COALESCE(cache_hit_tokens, 0), COALESCE(cache_miss_tokens, 0), cost,
+                       realm
                 FROM usage_daily
             ''')
             conn.execute('DROP TABLE usage_daily')
@@ -923,6 +988,26 @@ def account_credentials() -> dict[str, dict]:
     }
 
 
+def account_added_times(directory: Path | str) -> dict[str, float]:
+    return {r['uid']: r['added_at'] for r in query(
+        'SELECT uid, added_at FROM account_additions WHERE scope=?',
+        (str(Path(directory).resolve()),))}
+
+
+def record_account_added(uid: str, directory: Path | str | None) -> None:
+    execute('''INSERT INTO account_additions(scope,uid,added_at) VALUES(?,?,?)
+        ON CONFLICT(scope,uid) DO UPDATE SET added_at=excluded.added_at''',
+        (str(Path(directory or config.AUTH_DIR).resolve()), str(uid), time.time()))
+
+
+def move_account_added(uid: str, source: Path, target: Path) -> None:
+    with _lock:
+        execute('''INSERT OR IGNORE INTO account_additions(scope,uid,added_at)
+            SELECT ?,uid,added_at FROM account_additions WHERE scope=? AND uid=?''',
+            (str(target.resolve()), str(source.resolve()), uid))
+        execute('DELETE FROM account_additions WHERE scope=? AND uid=?', (str(source.resolve()), uid))
+
+
 def set_setting(key: str, value: Any) -> None:
     execute(
         'INSERT INTO settings(key, value) VALUES(?, ?) '
@@ -939,36 +1024,83 @@ def bump_usage(
     completion_tokens: int,
     credit: float | None = None,
     realm: str | None = None,
+    cache_hit: int | None = None,
+    cache_miss: int | None = None,
+    ts: float | None = None,
 ) -> None:
     """累计当日用量。credit 为本次真实扣费，缺省不计入（不按 0 记）。
 
     realm（cn / global）由调用方按模型名前缀判定后传入；缺省归 cn
     （与 realm_of_model 的口径一致：无前缀即国内版）。
+
+    cache_hit / cache_miss / ts（issue #380）：费用要按「命中价 / 未命中价」
+    与「高峰 / 空闲」两个维度分别计价，所以这三样必须一起进来。**费用在这里
+    算一次、按当时的价目与当时的时段落库**——事后调价不改历史账；同理，
+    按天与按小时两张表拿的是同一个值，不会出现两处对不上。
     """
-    day = day_of()
+    day = day_of(ts)
     r = realm if realm in ('cn', 'global') else realm_of_model(model)
+    cost = _estimate_cost(model, prompt_tokens, completion_tokens, cache_hit, cache_miss, ts)
+    hit = int(cache_hit or 0)
+    miss = int(cache_miss or 0)
     execute(
-        'INSERT INTO usage_daily(day, key_id, model, requests, prompt_tokens, completion_tokens, credit, realm) '
-        'VALUES(?, ?, ?, 1, ?, ?, ?, ?) '
+        'INSERT INTO usage_daily(day, key_id, model, requests, prompt_tokens, completion_tokens, '
+        'credit, cache_hit_tokens, cache_miss_tokens, cost, realm) '
+        'VALUES(?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?) '
         'ON CONFLICT(day, key_id, model, realm) DO UPDATE SET '
         '  requests = requests + 1, '
         '  prompt_tokens = prompt_tokens + excluded.prompt_tokens, '
         '  completion_tokens = completion_tokens + excluded.completion_tokens, '
-        '  credit = credit + excluded.credit',
-        (day, key_id, model, prompt_tokens, completion_tokens, float(credit or 0), r),
+        '  credit = credit + excluded.credit, '
+        '  cache_hit_tokens = cache_hit_tokens + excluded.cache_hit_tokens, '
+        '  cache_miss_tokens = cache_miss_tokens + excluded.cache_miss_tokens, '
+        # cost 为 NULL 表示算不出（模型没收录价目）：累加时把 NULL 当 0，
+        # 但**只有当整行都没价时才保持 NULL** —— 用 COALESCE 两边兜住，
+        # 否则一条没价的行会把当天合计变成 NULL（显示「—」而不是已算出的金额）。
+        # 两边都没价时保持 NULL（「算不出」），不能变成 0（「免费」）
+        '  cost = CASE WHEN cost IS NULL AND excluded.cost IS NULL THEN NULL '
+        'ELSE COALESCE(cost, 0) + COALESCE(excluded.cost, 0) END',
+        (day, key_id, model, prompt_tokens, completion_tokens, float(credit or 0),
+         hit, miss, cost, r),
     )
     # 同一份数据的**小时**维度，给「今日」趋势图用。两处必须一起写：只写一处
     # 就会出现「卡片有数、小时图没有」或反过来的分歧（口径一致性见建表注释）。
     execute(
-        'INSERT INTO usage_hourly(day, hour, key_id, model, requests, prompt_tokens, completion_tokens, credit, realm) '
-        'VALUES(?, ?, ?, ?, 1, ?, ?, ?, ?) '
+        'INSERT INTO usage_hourly(day, hour, key_id, model, requests, prompt_tokens, '
+        'completion_tokens, credit, cache_hit_tokens, cache_miss_tokens, cost, realm) '
+        'VALUES(?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?) '
         'ON CONFLICT(day, hour, key_id, model, realm) DO UPDATE SET '
         '  requests = requests + 1, '
         '  prompt_tokens = prompt_tokens + excluded.prompt_tokens, '
         '  completion_tokens = completion_tokens + excluded.completion_tokens, '
-        '  credit = credit + excluded.credit',
-        (day, hour_of(), key_id, model, prompt_tokens, completion_tokens, float(credit or 0), r),
+        '  credit = credit + excluded.credit, '
+        '  cache_hit_tokens = cache_hit_tokens + excluded.cache_hit_tokens, '
+        '  cache_miss_tokens = cache_miss_tokens + excluded.cache_miss_tokens, '
+        # 两边都没价时保持 NULL（「算不出」），不能变成 0（「免费」）
+        '  cost = CASE WHEN cost IS NULL AND excluded.cost IS NULL THEN NULL '
+        'ELSE COALESCE(cost, 0) + COALESCE(excluded.cost, 0) END',
+        (day, hour_of(ts), key_id, model, prompt_tokens, completion_tokens,
+         float(credit or 0), hit, miss, cost, r),
     )
+
+
+def _estimate_cost(model: str | None,
+                   prompt_tokens: int | None,
+                   completion_tokens: int | None,
+                   cache_hit: int | None,
+                   cache_miss: int | None,
+                   ts: float | None) -> float | None:
+    """按 DeepSeek 官方价估算一次调用（元）。模型没收录价目时返回 None。
+
+    延迟导入：pricing 反过来要 import db 读覆盖价目，顶层互相导入会成环。
+    旁路计算，任何异常都不能影响请求本身——失败就返回 None（界面显示「—」）。
+    """
+    try:
+        from .services import pricing
+        return pricing.cost_of(model, prompt_tokens, completion_tokens,
+                               cache_hit=cache_hit, cache_miss=cache_miss, ts=ts)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def realm_of_model(model: str | None) -> str:
@@ -1219,6 +1351,8 @@ def _prune_side_tables() -> None:
     for sql, args in (
         ('DELETE FROM usage_hourly WHERE day < ?', (hourly_cutoff,)),
         ('DELETE FROM task_logs WHERE ts < ?', (task_cutoff,)),
+        ('DELETE FROM request_account_matches WHERE ts < ?',
+         (now - _REQUEST_LOG_RETAIN_DAYS * 86400,)),
         # 保留最新 N 行：删除 id <= 第 N+1 新那行的 id；不足 N 行时子查询为 NULL，
         # `id <= NULL` 不成立，什么都不会删。
         ('DELETE FROM audit_logs WHERE id <= (SELECT id FROM audit_logs '
@@ -1252,12 +1386,21 @@ def add_request_log(**fields: object) -> None:
     `rebuild` 随即因 `NOT NULL constraint failed` 崩掉）。这里显式按列序展开。
     """
     global _request_log_writes
+    # 费用在这里补算（issue #380）：调用方不必逐个记得传，四条协议路径
+    # （chat / Responses / Anthropic / 测试台）共用这一个入口。已显式给了 cost
+    # 的（重建、测试桩）原样尊重，不覆盖。
+    cost = fields.get('cost')
+    if 'cost' not in fields:
+        cost = _estimate_cost(fields.get('mapped_model') or fields.get('model'),
+                              fields.get('prompt_tokens'), fields.get('completion_tokens'),
+                              fields.get('cache_hit_tokens'), fields.get('cache_miss_tokens'),
+                              fields.get('ts'))
     execute(
         'INSERT INTO request_logs(ts, key_id, ip, model, mapped_model, status, '
         'prompt_tokens, completion_tokens, latency_ms, first_token_ms, ua, error, '
         'stream, credit, realm, account, cache_hit_tokens, cache_miss_tokens, '
-        'cache_write_tokens, effort, channel) '
-        'VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'cache_write_tokens, effort, channel, cost, account_expected) '
+        'VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         (fields.get('ts'), fields.get('key_id'), fields.get('ip'),
          fields.get('model'), fields.get('mapped_model'), fields.get('status'),
          fields.get('prompt_tokens'), fields.get('completion_tokens'),
@@ -1265,7 +1408,7 @@ def add_request_log(**fields: object) -> None:
          fields.get('error'), fields.get('stream'), fields.get('credit'),
          fields.get('realm'), fields.get('account'), fields.get('cache_hit_tokens'),
          fields.get('cache_miss_tokens'), fields.get('cache_write_tokens'),
-         fields.get('effort'), fields.get('channel')),
+         fields.get('effort'), fields.get('channel'), cost, fields.get('account_expected')),
     )
     _request_log_writes += 1
     if _request_log_writes >= _REQUEST_LOG_CHECK_EVERY:
@@ -1287,12 +1430,11 @@ def attach_request_accounts(entries: Iterable[dict], upstream_id: int | None = N
     entries 形如 `[{'ts': 结束时刻(epoch 秒), 'model': 上游侧模型名,
     'account': '昵称(uid8)'}]`。
 
-    匹配规则：**同模型 + 时间最接近 + 尚未回填**。
+    匹配规则：**同模型 + 时间最接近 + 尚未回填 + 事件尚未消费**。
 
-    为什么用「最接近」而不是相等：本端记的是 `int(time.time())`（秒级截断），
-    上游给的是纳秒 —— 两者不可能相等，只能就近匹配。实测「最近的一行」总是
-    正确的那条；但**同一秒内有多个同模型请求**时无法区分，所以只挑
-    `account IS NULL` 的行，避免把已经填对的行改错（宁可漏填，不可填错）。
+    两端时刻只有秒级精度，就近匹配仍是启发式。最近候选等距时留空，不能猜。
+    事件消费与回填在同一事务里提交：重复 tail、重启和并发采集都不能把一条日志
+    填给第二个请求。未匹配的事件不消费，下一轮仍可匹配稍晚写入的本地记录。
 
     模型名两边都取**映射后**的名字（`mapped_model`），另兼看 `model` ——
     映射表变更时两边可能只对得上一个。
@@ -1315,29 +1457,60 @@ def attach_request_accounts(entries: Iterable[dict], upstream_id: int | None = N
         if not model:
             continue
         if upstream_id is None:
-            # 默认分组：未绑定上游的密钥（`upstream_id` 为 NULL/0）以及历史上行
+            # 默认分组：未绑定上游的密钥（`upstream_id` 为 NULL/0）以及历史上
             # `key_id` 为空的行。这些请求确实都走了默认实例。
-            scope = (' AND (key_id IS NULL OR key_id IN '
+            scope = (' AND (r.key_id IS NULL OR r.key_id IN '
                      '(SELECT id FROM api_keys WHERE COALESCE(upstream_id, 0) = 0)) ')
             scope_args: tuple = ()
         else:
-            scope = ' AND key_id IN (SELECT id FROM api_keys WHERE upstream_id = ?) '
+            scope = ' AND r.key_id IN (SELECT id FROM api_keys WHERE upstream_id = ?) '
             scope_args = (int(upstream_id),)
+        # 解析器提供包含原始时间戳和序号的事件标识；兼容旧调用方的三字段条目。
+        event = e.get('event_id') or json.dumps([ts, model, acct], ensure_ascii=False)
+        event_id = hashlib.sha256(
+            json.dumps([e.get('source', ''), event], ensure_ascii=False).encode('utf-8'),
+        ).hexdigest()
         try:
-            row = query_one(
-                'SELECT id FROM request_logs '
-                'WHERE account IS NULL AND ts BETWEEN ? AND ? '
-                '  AND (mapped_model = ? OR model = ?)'
-                + scope +
-                'ORDER BY ABS(ts - ?) LIMIT 1',
-                (ts - _ACCOUNT_MATCH_WINDOW, ts + _ACCOUNT_MATCH_WINDOW,
-                 model, model, *scope_args, ts),
-            )
-            if row is None:
-                continue
-            execute('UPDATE request_logs SET account = ? WHERE id = ?',
-                    (acct, row['id']))
-            filled += 1
+            with _lock:
+                conn = connect()
+                try:
+                    conn.execute('BEGIN IMMEDIATE')
+                    if conn.execute('SELECT 1 FROM request_account_matches WHERE event_id = ?',
+                                    (event_id,)).fetchone():
+                        conn.rollback()
+                        continue
+                    rows = conn.execute(
+                        'SELECT r.id, r.account, ABS(r.ts - ?) AS distance FROM request_logs r '
+                        'WHERE COALESCE(r.account_expected, 1) = 1 '
+                        '  AND r.ts BETWEEN ? AND ? AND (r.mapped_model = ? OR r.model = ?) '
+                        + scope +
+                        # 已由事件明确关联的行不再占新事件的候选；消费检查仍阻止重放。
+                        # 未建立关联的历史已填行保留，保护升级首次采集不串填。
+                        '  AND NOT EXISTS (SELECT 1 FROM request_account_matches a '
+                        '                  WHERE a.request_log_id = r.id) '
+                        'ORDER BY distance, r.id LIMIT 2',
+                        (ts, ts - _ACCOUNT_MATCH_WINDOW, ts + _ACCOUNT_MATCH_WINDOW,
+                         model, model, *scope_args),
+                    ).fetchall()
+                    if not rows or (len(rows) > 1 and rows[0]['distance'] == rows[1]['distance']):
+                        conn.rollback()
+                        continue
+                    row = rows[0]
+                    # 升级前已填的最近行也要占住事件，不能因它不再为 NULL 就跳到邻行。
+                    # 未建立事件关联的历史账号不一致时不猜；保留原值。
+                    if row['account'] is not None and row['account'] != acct:
+                        conn.rollback()
+                        continue
+                    if row['account'] is None:
+                        conn.execute('UPDATE request_logs SET account = ? WHERE id = ? AND account IS NULL',
+                                     (acct, row['id']))
+                    conn.execute('INSERT INTO request_account_matches(event_id, request_log_id, ts) '
+                                 'VALUES(?, ?, ?)', (event_id, row['id'], ts))
+                    conn.commit()
+                    filled += int(row['account'] is None)
+                except Exception:
+                    conn.rollback()
+                    raise
         except Exception:  # noqa: BLE001
             # 回填是旁路：任何异常都不能影响采集循环的其余部分
             continue
@@ -1600,7 +1773,11 @@ def _usage_expected_rows(bucket_expr: str) -> list[dict]:
         f"SELECT {bucket_expr} AS bucket, key_id, "
         f"{_USAGE_MODEL_EXPR} AS model, {_USAGE_REALM_EXPR} AS realm, "
         "COUNT(*) AS requests, COALESCE(SUM(prompt_tokens),0) AS pt, "
-        "COALESCE(SUM(completion_tokens),0) AS ct, COALESCE(SUM(credit),0) AS cr "
+        "COALESCE(SUM(completion_tokens),0) AS ct, COALESCE(SUM(credit),0) AS cr, "
+        # 缓存两列（issue #380）：重建用量时要把它们一起还原，否则重建之后
+        # 费用会退化成「整段输入按未命中价」——比重建前更贵，且看不出来。
+        "COALESCE(SUM(cache_hit_tokens),0) AS ch, "
+        "COALESCE(SUM(cache_miss_tokens),0) AS cm "
         "FROM request_logs WHERE key_id IS NOT NULL "
         f"GROUP BY {bucket_expr}, key_id, {_USAGE_MODEL_EXPR}, {_USAGE_REALM_EXPR}"
     )
@@ -1624,7 +1801,9 @@ def backfill_usage_from_logs() -> dict:
     expected = query(
         f"SELECT {day_expr} AS day, key_id, {model_expr} AS model, {realm_expr} AS realm, "
         "COUNT(*) AS requests, COALESCE(SUM(prompt_tokens),0) AS pt, "
-        "COALESCE(SUM(completion_tokens),0) AS ct, COALESCE(SUM(credit),0) AS cr "
+        "COALESCE(SUM(completion_tokens),0) AS ct, COALESCE(SUM(credit),0) AS cr, "
+        "COALESCE(SUM(cache_hit_tokens),0) AS ch, "
+        "COALESCE(SUM(cache_miss_tokens),0) AS cm "
         f"FROM request_logs WHERE key_id IS NOT NULL "
         f"GROUP BY {day_expr}, key_id, {model_expr}, {realm_expr}"
     )
@@ -1783,10 +1962,27 @@ def rebuild_usage_from_logs() -> dict:
     expected = query(
         f"SELECT {day_expr} AS day, key_id, {model_expr} AS model, {realm_expr} AS realm, "
         "COUNT(*) AS requests, COALESCE(SUM(prompt_tokens),0) AS pt, "
-        "COALESCE(SUM(completion_tokens),0) AS ct, COALESCE(SUM(credit),0) AS cr "
+        "COALESCE(SUM(completion_tokens),0) AS ct, COALESCE(SUM(credit),0) AS cr, "
+        "COALESCE(SUM(cache_hit_tokens),0) AS ch, "
+        "COALESCE(SUM(cache_miss_tokens),0) AS cm "
         f"FROM request_logs WHERE key_id IS NOT NULL "
         f"GROUP BY {day_expr}, key_id, {model_expr}, {realm_expr}"
     )
+    # 费用按**小时桶**重算（issue #380）：峰谷价按时段分档，按天聚合后
+    # 再算会把午休与夜间的空闲价摊成高峰价。所以先算每小时，再把同一天的加起来。
+    hourly_expected = [row for row in _usage_expected_rows(hour_sql('ts'))
+                       if len(str(row['bucket'] or '')) >= 13]
+    hourly_cost: list[tuple[dict, float | None]] = []
+    day_cost: dict[tuple, float] = {}
+    for row in hourly_expected:
+        bucket = str(row['bucket'])
+        hour_ts = hour_start_ts(bucket[:10], int(bucket[11:13]))
+        cost = _estimate_cost(row['model'], int(row['pt']), int(row['ct']),
+                              int(row['ch']), int(row['cm']), hour_ts)
+        hourly_cost.append((row, cost))
+        if cost is not None:
+            key = (bucket[:10], row['key_id'], row['model'], str(row['realm'] or 'cn'))
+            day_cost[key] = day_cost.get(key, 0.0) + cost
     before = query_one('SELECT COUNT(*) AS c, COALESCE(SUM(requests),0) AS r, '
                        'COALESCE(SUM(prompt_tokens+completion_tokens),0) AS t FROM usage_daily')
     # 删除与重建必须在**同一个事务**里。此前是「先 DELETE（已提交）再逐条 INSERT」，
@@ -1801,22 +1997,27 @@ def rebuild_usage_from_logs() -> dict:
             conn.execute('DELETE FROM usage_daily')
             conn.executemany(
                 'INSERT INTO usage_daily(day, key_id, model, requests, prompt_tokens, '
-                'completion_tokens, credit, realm) VALUES(?, ?, ?, ?, ?, ?, ?, ?)',
+                'completion_tokens, credit, cache_hit_tokens, cache_miss_tokens, cost, realm) '
+                'VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 [(row['day'], row['key_id'], row['model'], int(row['requests']),
                   int(row['pt']), int(row['ct']), float(row['cr'] or 0),
+                  int(row['ch']), int(row['cm']),
+                  day_cost.get((str(row['day']), row['key_id'], row['model'],
+                                str(row['realm'] or 'cn'))),
                   str(row['realm'] or 'cn')) for row in expected],
             )
             # 小时维度与按天**同一事务**重建：只重建一处会让「今日」图与卡片
             # 在重建后对不上，而那正是分两张表要避免的事。
             conn.execute('DELETE FROM usage_hourly')
-            hourly_rows = _usage_expected_rows(hour_sql('ts'))
             conn.executemany(
                 'INSERT INTO usage_hourly(day, hour, key_id, model, requests, prompt_tokens, '
-                'completion_tokens, credit, realm) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                'completion_tokens, credit, cache_hit_tokens, cache_miss_tokens, cost, realm) '
+                'VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 [(str(row['bucket'])[:10], int(str(row['bucket'])[11:13]), row['key_id'],
                   row['model'], int(row['requests']), int(row['pt']), int(row['ct']),
-                  float(row['cr'] or 0), str(row['realm'] or 'cn'))
-                 for row in hourly_rows if len(str(row['bucket'] or '')) >= 13],
+                  float(row['cr'] or 0), int(row['ch']), int(row['cm']), cost,
+                  str(row['realm'] or 'cn'))
+                 for row, cost in hourly_cost],
             )
             conn.commit()
         except Exception:

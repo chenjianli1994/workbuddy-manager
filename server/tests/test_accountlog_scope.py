@@ -48,6 +48,10 @@ class AccountLogScopeTest(unittest.TestCase):
             pass
 
     def setUp(self) -> None:
+        # 官方 v2.11.10 引入 `request_account_matches` 做事件去重：本用例每轮重建
+        # 同名行，而 SQLite 清表后 rowid 从头复用，残留的 match 记录会让
+        # `NOT EXISTS(...)` 把新行误判成「已消费」—— 回填就静默地不生效。
+        db.execute('DELETE FROM request_account_matches')
         db.execute('DELETE FROM request_logs')
         db.execute('DELETE FROM api_keys')
 
