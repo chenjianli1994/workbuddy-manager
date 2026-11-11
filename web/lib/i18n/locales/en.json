@@ -95,7 +95,8 @@
     "legal": "Signing in confirms you are authorized to access this system; all actions are logged.",
     "emptySubmit": "Username or password is empty. If your browser auto-filled them, please type the password again manually.",
     "expiredHint": "Your session has expired. Please sign in again.",
-    "initialPwdHint": "First sign-in? The randomly generated initial password is in data/initial-admin-password.txt, or in the service log (journalctl -u workbuddy-web, look for the \"initial administrator account\" banner). This file is deleted automatically once you change the password."
+    "initialPwdHint": "First sign-in? The randomly generated initial password is in data/initial-admin-password.txt, or in the service log (journalctl -u workbuddy-web, look for the \"initial administrator account\" banner). This file is deleted automatically once you change the password.",
+    "usernamePlaceholder": "Username (default: admin)"
   },
   "notFound": {
     "line1": "Page",
@@ -361,7 +362,16 @@
     "costUnpriced": "{n} calls not priced",
     "costNote": "Estimated with the list price in effect at each call (peak/off-peak, cache hit/miss). For reference only; the credits actually deducted are shown above.",
     "colCost": "Cost",
-    "costUnavailableHint": "Model has no price entry, so it shows — rather than 0"
+    "costUnavailableHint": "Model has no price entry, so it shows — rather than 0",
+    "customRange": "Custom",
+    "startDate": "Start date",
+    "endDate": "End date",
+    "byAccount": "By account",
+    "byAccountModel": "By account × model",
+    "date": "Date",
+    "account": "Account",
+    "model": "Model",
+    "successRequests": "Successful requests"
   },
   "accounts": {
     "badgeBanned": "● Banned",
@@ -414,6 +424,11 @@
     "sortLabel": "Sort order",
     "sortRemain": "By token expiry",
     "sortCredits": "By credits",
+    "sortAdded": "By date added",
+    "sortAscending": "Ascending",
+    "sortDescending": "Descending",
+    "sortDirectionToggle": "Currently {direction}; switch sort direction",
+    "sortAddedHint": "Uses the date added recorded by this panel. Older accounts and directly copied files without a recorded date appear last.",
     "pageInfo": "{total} accounts · page {page} / {pages}",
     "noMatchTitle": "No matching accounts",
     "noMatchDesc": "Try another keyword, or set the status filter back to “All”.",
@@ -654,12 +669,7 @@
     "colScheduling": "Scheduling",
     "schedulingOffTitle": "Not scheduled: never picked for new conversations; check-in, token keep-alive and travel keep running. Turn on to resume",
     "todayGain": "+{n} today",
-    "verifyDoneDetail": "Out of {total}: valid {ok}, signed out {invalid}, inconclusive {unknown}.",
-    "sortAdded": "By date added",
-    "sortAscending": "Ascending",
-    "sortDescending": "Descending",
-    "sortDirectionToggle": "Currently {direction}; switch sort direction",
-    "sortAddedHint": "Uses the date added recorded by this panel. Older accounts and directly copied files without a recorded date appear last."
+    "verifyDoneDetail": "Out of {total}: valid {ok}, signed out {invalid}, inconclusive {unknown}."
   },
   "whatsNew": {
     "title": "What's new in v{version}",
@@ -1284,7 +1294,15 @@
     "stateSkipped": "Skipped",
     "stateFailed": "Failed",
     "viewByTask": "By task",
-    "viewRaw": "Raw log"
+    "viewRaw": "Raw log",
+    "schedulerConflictTitle": "Two schedulers are active",
+    "schedulerConflictDesc": "The upstream scheduler and the panel plan both enable {tasks}. Both will run (idempotent, but redundant); keep only one.",
+    "schedulerKeepUpstream": "Keep upstream",
+    "schedulerKeepPanel": "Keep panel",
+    "schedulerKeptUpstream": "Now using the upstream scheduler for overlapping tasks (panel check-in/compensation disabled)",
+    "schedulerKeptPanel": "Now using the panel plan for overlapping tasks (upstream check-in/activity disabled)",
+    "schedulerReloadPending": "Upstream reload pending",
+    "keepaliveHint": "The upstream scheduler also refreshes tokens at its keep-alive hours (default 22:00 daily). To stop it, turn off “Auto keep-alive” or change the hours under Settings → Upstream → Scheduled tasks. Refreshing too often can trigger HTTP 429."
   },
   "addAccount": {
     "title": "Add Tencent account · {realm}",
@@ -1887,9 +1905,13 @@
     "proxyBindingsManagerDesc": "Each account uses at most one route; pick “Default (follow pool)” to let the pool choose.",
     "proxyAutoAssignDesc": "Assign a batch of not-yet-bound accounts to this route (the picking order is stable, so the same batch is chosen every time).",
     "proxyGlobalSourceOff": "Global upstream proxy is off (no fallback proxy)",
-    "tabPricing": "Pricing"
+    "tabPricing": "Pricing",
+    "proxyChatScopeTitle": "Chat requests do not use this proxy",
+    "proxyChatScopeWarn": "The global proxy here only covers the panel’s own requests (login / check-in / probing / model list). Chat traffic leaves from the upstream process: bind accounts to a named route, or configure HTTP_PROXY on the upstream, or chat will go direct. No account is bound to a route right now."
   },
   "phrases": {
+    "保底积分": "Credit floor",
+    "账号可用积分低于该值时不再选它，换用其他账号；只有全部账号都低于保底时才会继续用。余额未同步的账号不参与判断，0 = 关闭": "Accounts whose available credits are below this value are skipped in favour of other accounts; they are used again only when every account is below it. Accounts with an unsynced balance are ignored. 0 disables it.",
     "思考内容兜底为正文": "Use reasoning as content fallback",
     "模型在思考模式下正文为空时，把推理原文同时作为正文下发，避免只看正文的客户端显示空回复。代价：同时渲染推理与正文的客户端会把同一段话显示两遍（表现为「推理变成了正文」）。客户端能显示推理时建议关闭": "Fall back to the reasoning text as content when a thinking model returns an empty body, so clients that only read content do not see an empty reply. Cost: clients that render both reasoning and content show the same text twice (looking like the reasoning became the answer). Turn this off if your client can display reasoning.",
     "账号最短间隔": "Minimum account gap",
@@ -2121,8 +2143,8 @@
     "请求上限（旧版上游）": "Request limit (legacy upstream)",
     "账号页的「参与调度」开关走哪条路。**开启后**上游提供停用接口：关闭调度只摘除转发流量，签到与令牌保活照常执行（积分与凭证保持活跃）；不开启则回退为改文件名，那会让账号完全退出账号池、任务也一并停止。改动后**需重启上游容器**才生效（上游只在启动时读这个开关）。": "Which path the \"Scheduling\" switch on the Accounts page takes. **When enabled**, the upstream provides a disable endpoint: turning scheduling off only removes the account from traffic, while check-in and token keep-alive keep running (credits and credentials stay live). With it off, the panel falls back to renaming the file, which takes the account fully out of the pool and stops its jobs too. A change **requires an upstream container restart** (the upstream reads this switch only at startup).",
     "让「参与调度」开关只摘除转发流量（签到 / 保活照常、积分与凭证保持活跃）。不开启时关闭调度会回退为「改文件名」，账号会完全退出账号池、任务一并停止。**需重启上游容器生效**；且上游要求 api_key 非空，否则拒绝启动": "Makes the \"Scheduling\" switch remove the account from traffic only (check-in / keep-alive keep running, credits and credentials stay live). With it off, turning scheduling off falls back to renaming the file, which takes the account fully out of the pool and stops its jobs. **Requires an upstream container restart**; the upstream also refuses to start with an empty api_key",
-    "保底积分": "Credit floor",
-    "账号可用积分低于该值时不再选它，换用其他账号；只有全部账号都低于保底时才会继续用。余额未同步的账号不参与判断，0 = 关闭": "Accounts whose available credits are below this value are skipped in favour of other accounts; they are used again only when every account is below it. Accounts with an unsynced balance are ignored. 0 disables it."
+    "出站 HTTP/2": "Outbound HTTP/2",
+    "让网关向腾讯发请求时优先协商 HTTP/2。默认关闭：现行 HTTP/1.1 路径经过长期验证；开启前请确认流式长连接与代理线路在目标网络可用": "Prefer HTTP/2 when the gateway calls Tencent. Off by default: the current HTTP/1.1 path is long-validated; before enabling, confirm streaming long connections and proxy routes work on the target network."
   },
   "redPacket": {
     "title": "Red packets",
@@ -2218,22 +2240,6 @@
     "autoCopyFailedDetail": "Go back and copy it manually — the key is shown only once",
     "alreadyWithKey": "You've already claimed — here's yours"
   },
-  "version": {
-    "checking": "Version: checking…",
-    "upstreamUpdate": "Upstream {cur} → {latest}: update available ({n} commits ahead)",
-    "checkedAt": "Last checked: {when} (success cached for 6h; failures retried after 10 min)",
-    "upstreamUnknown": "Upstream {cur}: cannot confirm — {msg}",
-    "badgeUpdate": "update",
-    "unknown": "version ?",
-    "upstreamLatest": "Upstream {cur}: up to date",
-    "upstreamMissing": "Upstream: {msg}",
-    "managerLatest": "Panel {cur}: up to date",
-    "openSettings": "Click to open Settings → Updates for details",
-    "refreshFailed": "(refresh failed: {msg})",
-    "managerUpdate": "Panel {cur} → {latest}: update available",
-    "managerMissing": "Panel {cur}: {msg}",
-    "managerUnknown": "Panel {cur}: cannot confirm — {msg}"
-  },
   "pricing": {
     "title": "Pricing (DeepSeek list price)",
     "desc": "Each call is costed with the price version and time band in effect at that moment, so changing a price never rewrites past costs.",
@@ -2258,5 +2264,21 @@
     "cleared": "Default prices restored",
     "invalidJson": "The price table is not valid JSON",
     "overridden": "Custom"
+  },
+  "version": {
+    "checking": "Version: checking…",
+    "upstreamUpdate": "Upstream {cur} → {latest}: update available ({n} commits ahead)",
+    "checkedAt": "Last checked: {when} (success cached for 6h; failures retried after 10 min)",
+    "upstreamUnknown": "Upstream {cur}: cannot confirm — {msg}",
+    "badgeUpdate": "update",
+    "unknown": "version ?",
+    "upstreamLatest": "Upstream {cur}: up to date",
+    "upstreamMissing": "Upstream: {msg}",
+    "managerLatest": "Panel {cur}: up to date",
+    "openSettings": "Click to open Settings → Updates for details",
+    "refreshFailed": "(refresh failed: {msg})",
+    "managerUpdate": "Panel {cur} → {latest}: update available",
+    "managerMissing": "Panel {cur}: {msg}",
+    "managerUnknown": "Panel {cur}: cannot confirm — {msg}"
   }
 }

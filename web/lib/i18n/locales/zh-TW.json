@@ -95,7 +95,8 @@
     "legal": "登入即表示您已獲得該系統的存取授權，所有操作將被記錄。",
     "emptySubmit": "使用者名稱或密碼為空：若使用了瀏覽器自動填入，請手動重新輸入一次密碼。",
     "expiredHint": "工作階段已過期，請重新登入。",
-    "initialPwdHint": "首次登入？隨機初始密碼在 data/initial-admin-password.txt，或服務日誌裡（journalctl -u workbuddy-web | grep -A3 初始管理員）。改過密碼後這份檔案會自動刪除。"
+    "initialPwdHint": "首次登入？隨機初始密碼在 data/initial-admin-password.txt，或服務日誌裡（journalctl -u workbuddy-web | grep -A3 初始管理員）。改過密碼後這份檔案會自動刪除。",
+    "usernamePlaceholder": "使用者名稱（預設 admin）"
   },
   "notFound": {
     "line1": "頁面",
@@ -334,7 +335,16 @@
     "costUnpriced": "另有 {n} 次未計價",
     "costNote": "按每次呼叫時刻的官方價目估算（分高峰/空閒、快取命中/未命中），僅供參考。上游真實扣的積分見上面的「今日積分」。",
     "colCost": "費用",
-    "costUnavailableHint": "該模型未收錄價目，顯示「—」而不是 0"
+    "costUnavailableHint": "該模型未收錄價目，顯示「—」而不是 0",
+    "customRange": "自訂",
+    "startDate": "開始日期",
+    "endDate": "結束日期",
+    "byAccount": "按帳號",
+    "byAccountModel": "帳號 × 模型",
+    "date": "日期",
+    "account": "帳號",
+    "model": "模型",
+    "successRequests": "成功請求"
   },
   "accounts": {
     "badgeBanned": "● 已封禁",
@@ -387,6 +397,11 @@
     "sortLabel": "排序方式",
     "sortRemain": "按有效期排序",
     "sortCredits": "按積分排序",
+    "sortAdded": "按加入時間排序",
+    "sortAscending": "升冪",
+    "sortDescending": "降冪",
+    "sortDirectionToggle": "目前{direction}，點擊切換排序方向",
+    "sortAddedHint": "依本面板記錄的加入時間排序；舊帳號或直接複製的帳號沒有歷史加入時間，排在最後。",
     "pageInfo": "共 {total} 個帳號 · 第 {page} / {pages} 頁",
     "noMatchTitle": "沒有符合的帳號",
     "noMatchDesc": "換個關鍵字，或把狀態篩選切回「全部」。",
@@ -627,12 +642,7 @@
     "colScheduling": "參與調度",
     "schedulingOffTitle": "已停止參與調度：不會被選中處理新對話；簽到、Token 保活與旅行等任務照常執行。打開即恢復接活",
     "todayGain": "今日 +{n}",
-    "verifyDoneDetail": "共 {total} 個：正常 {ok}，離線 {invalid}，沒測準 {unknown}。",
-    "sortAdded": "按加入時間排序",
-    "sortAscending": "升冪",
-    "sortDescending": "降冪",
-    "sortDirectionToggle": "目前{direction}，點擊切換排序方向",
-    "sortAddedHint": "依本面板記錄的加入時間排序；舊帳號或直接複製的帳號沒有歷史加入時間，排在最後。"
+    "verifyDoneDetail": "共 {total} 個：正常 {ok}，離線 {invalid}，沒測準 {unknown}。"
   },
   "whatsNew": {
     "title": "本次更新：v{version}",
@@ -1257,7 +1267,15 @@
     "stateSkipped": "跳過",
     "stateFailed": "失敗",
     "viewByTask": "按任務",
-    "viewRaw": "原文"
+    "viewRaw": "原文",
+    "schedulerConflictTitle": "兩套排程都在跑",
+    "schedulerConflictDesc": "上游排程器與面板計畫同時開啟了 {tasks}。兩套都會執行（冪等，但沒必要），建議只保留一套。",
+    "schedulerKeepUpstream": "只保留上游",
+    "schedulerKeepPanel": "只保留面板",
+    "schedulerKeptUpstream": "已改為上游排程（面板的簽到/領取補償已關閉）",
+    "schedulerKeptPanel": "已改為面板計畫（上游的簽到/活躍回報已關閉）",
+    "schedulerReloadPending": "上游重新載入未完成",
+    "keepaliveHint": "上游排程器還會在「保活時刻」重新整理權杖（預設每天 22:00）。不想讓它更新，可在 設定 → 上游 → 定時任務 關閉「自動保活」或改時刻；更新過於頻繁容易觸發 429。"
   },
   "addAccount": {
     "title": "新增騰訊帳號 · {realm}",
@@ -1860,9 +1878,13 @@
     "proxyBindingsManagerDesc": "每個帳號最多綁一條線路；選「預設（跟隨池策略）」就由池按策略分配。",
     "proxyAutoAssignDesc": "把一批還沒綁線路的帳號自動安排到這條線路上（挑人規則穩定，不會每次挑到不同的一批）。",
     "proxyGlobalSourceOff": "全域上游代理已關閉（不走兜底代理）",
-    "tabPricing": "計費價格"
+    "tabPricing": "計費價格",
+    "proxyChatScopeTitle": "聊天請求不走這裡",
+    "proxyChatScopeWarn": "這裡的全域代理只作用於面板自己的請求（登入 / 簽到 / 探活 / 拉模型）。模型呼叫由上游程序發出：必須給帳號綁定命名線路，或在上游設定 HTTP_PROXY，聊天才會走代理。目前沒有帳號綁定線路。"
   },
   "phrases": {
+    "保底积分": "保底積分",
+    "账号可用积分低于该值时不再选它，换用其他账号；只有全部账号都低于保底时才会继续用。余额未同步的账号不参与判断，0 = 关闭": "帳號可用積分低於此值時不再選它，改用其他帳號；只有全部帳號都低於保底時才會繼續使用。餘額尚未同步的帳號不參與判斷，0 = 關閉",
     "思考内容兜底为正文": "思考內容兜底為正文",
     "模型在思考模式下正文为空时，把推理原文同时作为正文下发，避免只看正文的客户端显示空回复。代价：同时渲染推理与正文的客户端会把同一段话显示两遍（表现为「推理变成了正文」）。客户端能显示推理时建议关闭": "模型在思考模式下正文為空時，把推理原文同時作為正文下發，避免只看正文的客戶端顯示空回覆。代價：同時渲染推理與正文的客戶端會把同一段話顯示兩遍（表現為「推理變成了正文」）。客戶端能顯示推理時建議關閉",
     "账号最短间隔": "帳號最短間隔",
@@ -2094,8 +2116,8 @@
     "请求上限（旧版上游）": "請求上限（舊版上游）",
     "账号页的「参与调度」开关走哪条路。**开启后**上游提供停用接口：关闭调度只摘除转发流量，签到与令牌保活照常执行（积分与凭证保持活跃）；不开启则回退为改文件名，那会让账号完全退出账号池、任务也一并停止。改动后**需重启上游容器**才生效（上游只在启动时读这个开关）。": "帳號頁的「參與調度」開關走哪條路。**開啟後**上游提供停用介面：關閉調度只摘除轉發流量，簽到與權杖保活照常執行（積分與憑證保持活躍）；不開啟則回退為改檔名，那會讓帳號完全退出帳號池、任務也一併停止。改動後**需重啟上游容器**才生效（上游只在啟動時讀這個開關）。",
     "让「参与调度」开关只摘除转发流量（签到 / 保活照常、积分与凭证保持活跃）。不开启时关闭调度会回退为「改文件名」，账号会完全退出账号池、任务一并停止。**需重启上游容器生效**；且上游要求 api_key 非空，否则拒绝启动": "讓「參與調度」開關只摘除轉發流量（簽到 / 保活照常、積分與憑證保持活躍）。不開啟時關閉調度會回退為「改檔名」，帳號會完全退出帳號池、任務一併停止。**需重啟上游容器生效**；且上游要求 api_key 非空，否則拒絕啟動",
-    "保底积分": "保底積分",
-    "账号可用积分低于该值时不再选它，换用其他账号；只有全部账号都低于保底时才会继续用。余额未同步的账号不参与判断，0 = 关闭": "帳號可用積分低於此值時不再選它，改用其他帳號；只有全部帳號都低於保底時才會繼續使用。餘額尚未同步的帳號不參與判斷，0 = 關閉"
+    "出站 HTTP/2": "出站 HTTP/2",
+    "让网关向腾讯发请求时优先协商 HTTP/2。默认关闭：现行 HTTP/1.1 路径经过长期验证；开启前请确认流式长连接与代理线路在目标网络可用": "讓閘道向騰訊發請求時優先協商 HTTP/2。預設關閉：現行 HTTP/1.1 路徑經過長期驗證；開啟前請確認串流長連線與代理線路在目標網路可用"
   },
   "redPacket": {
     "title": "紅包",
@@ -2191,22 +2213,6 @@
     "autoCopyFailedDetail": "請回到上一步手動複製 —— 明文只顯示這一次",
     "alreadyWithKey": "你已經領過了，這是你的那份"
   },
-  "version": {
-    "checking": "版本狀態：偵測中…",
-    "upstreamUpdate": "上游 {cur} → {latest}：有更新（領先 {n} 個提交）",
-    "checkedAt": "上次檢測：{when}（成功快取 6 小時；失敗 10 分鐘後重試）",
-    "upstreamUnknown": "上游 {cur}：無法確認 —— {msg}",
-    "badgeUpdate": "有更新",
-    "unknown": "版本未知",
-    "upstreamLatest": "上游 {cur}：已是最新",
-    "upstreamMissing": "上游：{msg}",
-    "managerLatest": "管理端 {cur}：已是最新",
-    "openSettings": "點擊開啟「設定 → 系統更新」查看詳情並視需要更新",
-    "refreshFailed": "（本次重新整理失敗：{msg}）",
-    "managerUpdate": "管理端 {cur} → {latest}：有更新",
-    "managerMissing": "管理端 {cur}：{msg}",
-    "managerUnknown": "管理端 {cur}：無法確認 —— {msg}"
-  },
   "pricing": {
     "title": "計費價格（DeepSeek 官方價）",
     "desc": "費用按每次呼叫的時刻取當時生效的價目與時段，改價不會重算歷史帳。",
@@ -2231,5 +2237,21 @@
     "cleared": "已恢復預設價目",
     "invalidJson": "價目不是合法的 JSON",
     "overridden": "已自訂"
+  },
+  "version": {
+    "checking": "版本狀態：偵測中…",
+    "upstreamUpdate": "上游 {cur} → {latest}：有更新（領先 {n} 個提交）",
+    "checkedAt": "上次檢測：{when}（成功快取 6 小時；失敗 10 分鐘後重試）",
+    "upstreamUnknown": "上游 {cur}：無法確認 —— {msg}",
+    "badgeUpdate": "有更新",
+    "unknown": "版本未知",
+    "upstreamLatest": "上游 {cur}：已是最新",
+    "upstreamMissing": "上游：{msg}",
+    "managerLatest": "管理端 {cur}：已是最新",
+    "openSettings": "點擊開啟「設定 → 系統更新」查看詳情並視需要更新",
+    "refreshFailed": "（本次重新整理失敗：{msg}）",
+    "managerUpdate": "管理端 {cur} → {latest}：有更新",
+    "managerMissing": "管理端 {cur}：{msg}",
+    "managerUnknown": "管理端 {cur}：無法確認 —— {msg}"
   }
 }
