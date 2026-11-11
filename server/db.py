@@ -1424,6 +1424,31 @@ def add_request_log(**fields: object) -> None:
 _ACCOUNT_MATCH_WINDOW = 3
 
 
+def _has_grouped_keys() -> bool:
+    """当前库里是否存在**分组上游**的密钥（`upstream_id` 非 0）。
+
+    账号回填要按上游分组划范围，否则两套号池的日志会互相填错。但只有真存在多个
+    上游时才需要这段限定：单分组部署（绝大多数安装）加上它只是让 SQL 更复杂，
+    而测试用的内存库根本没有 `api_keys` 表 —— 无条件拼进去会让查询整条报错，
+    再被外层 `except` 吞掉，表现为「一条都回填不上」的静默失败。
+
+    表/列不存在一律按单分组处理（升级到分组功能之前的历史库就是这个形态）。
+    """
+    try:
+        cols = {str(r['name']) for r in query('PRAGMA table_info(api_keys)')}
+    except Exception:  # noqa: BLE001
+        return False
+    if 'upstream_id' not in cols:
+        return False
+    try:
+        return query_one(
+            'SELECT 1 AS x FROM api_keys WHERE COALESCE(upstream_id, 0) <> 0 LIMIT 1',
+        ) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+
 def _pick_account_row(rows, total_ms):
     """从候选行里挑出唯一最可能的一条；不确定就返回 None。
 
@@ -1501,10 +1526,14 @@ def attach_request_accounts(entries: Iterable[dict], upstream_id: int | None = N
         if not model:
             continue
         if upstream_id is None:
-            # 默认分组：未绑定上游的密钥（`upstream_id` 为 NULL/0）以及历史上
-            # `key_id` 为空的行。这些请求确实都走了默认实例。
-            scope = (' AND (r.key_id IS NULL OR r.key_id IN '
-                     '(SELECT id FROM api_keys WHERE COALESCE(upstream_id, 0) = 0)) ')
+            # 默认分组：不属于任何分组上游的密钥（含历史上 `key_id` 为空、以及
+            # 密钥已被删掉的行）所产生的请求，它们确实都走了默认实例。
+            # 单分组部署下不加限定 —— 全部行本来就是默认实例的。
+            if _has_grouped_keys():
+                scope = (' AND (r.key_id IS NULL OR r.key_id NOT IN '
+                         '(SELECT id FROM api_keys WHERE COALESCE(upstream_id, 0) <> 0)) ')
+            else:
+                scope = ''
             scope_args: tuple = ()
         else:
             scope = ' AND r.key_id IN (SELECT id FROM api_keys WHERE upstream_id = ?) '
