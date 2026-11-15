@@ -345,7 +345,8 @@
     "date": "日付",
     "account": "アカウント",
     "model": "モデル",
-    "successRequests": "成功リクエスト"
+    "successRequests": "成功リクエスト",
+    "creditSeries": "消費クレジット"
   },
   "accounts": {
     "badgeBanned": "● BAN 済み",
@@ -643,7 +644,12 @@
     "colScheduling": "スケジュール参加",
     "schedulingOffTitle": "スケジュール参加を停止中：新しい会話には選ばれません。チェックイン・トークン保活・旅行などのタスクは通常どおり実行されます。オンで再開",
     "todayGain": "本日 +{n}",
-    "verifyDoneDetail": "全 {total} 件：有効 {ok}、セッション切れ {invalid}、判定不能 {unknown}。"
+    "verifyDoneDetail": "全 {total} 件：有効 {ok}、セッション切れ {invalid}、判定不能 {unknown}。",
+    "sortManual": "カスタム順",
+    "sortManualHint": "アバターまたはニックネームを長押しするとドラッグで並べ替えできます。この順序はこのパネルの全ユーザーに適用され、表示のみに影響します（上流のアカウント選択には影響しません）。",
+    "orderSaved": "アカウントの順序を保存しました",
+    "orderSaveFailed": "アカウントの順序の保存に失敗しました",
+    "refreshOneCredits": "このアカウントのクレジットを更新"
   },
   "whatsNew": {
     "title": "今回の更新：v{version}",
@@ -800,7 +806,10 @@
     "rotate": "再発行",
     "copyFailed": "コピーに失敗しました",
     "copyDone": "コピーしました",
-    "endpointHint": "すべてのキーがこの 1 つのアドレスを共有します。「上流」はパネルがどの号池へ転送するかだけを決め、クライアントが接続するアドレスは変わりません。"
+    "endpointHint": "すべてのキーがこの 1 つのアドレスを共有します。「上流」はパネルがどの号池へ転送するかだけを決め、クライアントが接続するアドレスは変わりません。",
+    "quotaDaily": "1日あたりの Token 上限（0 = 無制限）",
+    "quotaDailyHint": "サーバーのローカル日付で集計し、毎日0時にリセットされます。上の総クォータとは独立で、どちらかを超えると呼び出しを拒否します",
+    "dailyUsed": "本日 {used} / {quota}"
   },
   "upstreams": {
     "title": "複数アップストリーム（アカウントプールのグループ）",
@@ -969,7 +978,8 @@
     "deleteRuleTitle": "この IP ルールを削除しますか？",
     "deleteRuleDesc": "削除はすぐに反映されます：このネットワークはこのルールの対象外になります（許可・遮断のどちらも解除されます）。",
     "partialLoadFailed": "一部のデータを読み込めませんでした",
-    "notLoaded": "取得できませんでした"
+    "notLoaded": "取得できませんでした",
+    "reasonDailyQuota": "キーの本日の Token 上限に達しました"
   },
   "models": {
     "title": "モデル",

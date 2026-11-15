@@ -345,7 +345,8 @@
     "date": "日期",
     "account": "帳號",
     "model": "模型",
-    "successRequests": "成功請求"
+    "successRequests": "成功請求",
+    "creditSeries": "積分消耗"
   },
   "accounts": {
     "badgeBanned": "● 已封禁",
@@ -643,7 +644,12 @@
     "colScheduling": "參與調度",
     "schedulingOffTitle": "已停止參與調度：不會被選中處理新對話；簽到、Token 保活與旅行等任務照常執行。打開即恢復接活",
     "todayGain": "今日 +{n}",
-    "verifyDoneDetail": "共 {total} 個：正常 {ok}，離線 {invalid}，沒測準 {unknown}。"
+    "verifyDoneDetail": "共 {total} 個：正常 {ok}，離線 {invalid}，沒測準 {unknown}。",
+    "sortManual": "自訂順序",
+    "sortManualHint": "長按「頭像或暱稱」可拖動調整順序；順序對本面板所有使用者生效，只影響顯示，不影響上游選號。",
+    "orderSaved": "帳號順序已儲存",
+    "orderSaveFailed": "儲存帳號順序失敗",
+    "refreshOneCredits": "重新整理此帳號積分"
   },
   "whatsNew": {
     "title": "本次更新：v{version}",
@@ -800,7 +806,10 @@
     "rotate": "換發",
     "copyFailed": "複製失敗",
     "copyDone": "已複製",
-    "endpointHint": "所有金鑰共用這一個位址；「上游」只決定面板把請求轉發到哪套號池，不改變用戶端要連的位址。"
+    "endpointHint": "所有金鑰共用這一個位址；「上游」只決定面板把請求轉發到哪套號池，不改變用戶端要連的位址。",
+    "quotaDaily": "每日 Token 限額（0 = 不限）",
+    "quotaDailyHint": "按伺服器本地日期計，每天 0 點自動恢復；與上面的總額度各自獨立，任一超限即拒絕呼叫",
+    "dailyUsed": "今日 {used} / {quota}"
   },
   "upstreams": {
     "title": "多上游（帳號池分組）",
@@ -969,7 +978,8 @@
     "deleteRuleTitle": "刪除這條 IP 規則？",
     "deleteRuleDesc": "刪除後立即生效：該網段不再受這條規則約束（放行或攔截都一併取消）。",
     "partialLoadFailed": "部分資料載入失敗",
-    "notLoaded": "未取得"
+    "notLoaded": "未取得",
+    "reasonDailyQuota": "密鑰今日 Token 額度已用盡"
   },
   "models": {
     "title": "模型中心",

@@ -22,18 +22,20 @@ export type SortKey =
   | 'default'
   /** 按剩余有效期排序 */
   | 'remain'
-    /** 积分最快到期的在前 —— 找「这笔钱马上要作废、该先花掉」的账号。
-     *  **没有积分到期数据的排最后**（积分套餐永不过期、或还没查到） */
-    | 'expiring'
-    /** 积分少的在前 —— 找「快没积分」的账号。**没有积分数据的排最后** */
-    | 'credits'
-    /** 最近被调用过的在前 —— 看「哪些号在扛流量、哪些号一整天没接过活」。
-     *  **没有调用记录的排最后** */
-    | 'recent'
-    /** 按本面板记录的添加时间排序；未知历史时间的始终排最后 */
-    | 'added';
+  /** 积分最快到期的在前 —— 找「这笔钱马上要作废、该先花掉」的账号。
+   *  **没有积分到期数据的排最后**（积分套餐永不过期、或还没查到） */
+  | 'expiring'
+  /** 积分少的在前 —— 找「快没积分」的账号。**没有积分数据的排最后** */
+  | 'credits'
+  /** 最近被调用过的在前 —— 看「哪些号在扛流量、哪些号一整天没接过活」。
+   *  **没有调用记录的排最后** */
+  | 'recent'
+  /** 按本面板记录的添加时间排序；未知历史时间的始终排最后 */
+  | 'added'
+  /** 按管理员拖拽保存的自定义顺序；顺序里没有的账号保持原顺序排在后面 */
+  | 'manual';
 
-  export type SortDirection = 'asc' | 'desc';
+export type SortDirection = 'asc' | 'desc';
 
 /** 状态筛选值；`'all'` = 不按状态筛 */
 export type GroupFilter = AvailabilityGroup | 'all';
@@ -85,6 +87,8 @@ export interface SelectDeps {
    * 「积分还能放 30 天」，结果一整笔积分在中间作废。
    */
   creditExpiryOf: (a: Account) => number | null;
+  /** 账号 → 自定义顺序里的名次；未登记返回 null（只有 sort='manual' 用得上） */
+  orderRank?: (a: Account) => number | null;
 }
 
 /**
@@ -124,7 +128,7 @@ export function schedulingOn(a: Account): boolean {
  * 都会把「不知道」伪装成「就是最小值」，症状是「列表说某账号 1970 年调用过」。
  */
 function sortValueOf(
-  sort: Exclude<SortKey, 'default'>,
+  sort: Exclude<SortKey, 'default' | 'manual'>,
   a: Account,
   deps: SelectDeps,
 ): number | null {
@@ -160,7 +164,7 @@ function directionOf(query: ListQuery): SortDirection {
  * 数据」不该排第一，降序时也不该因为翻向就跑到最前面。
  */
 function comparatorFor(
-  sort: Exclude<SortKey, 'default'>,
+  sort: Exclude<SortKey, 'default' | 'manual'>,
   deps: SelectDeps,
   direction: SortDirection = 'asc',
 ): (a: Account, b: Account) => number {
@@ -203,6 +207,22 @@ export function selectAccounts(
   const on = rows.filter((a) => schedulingOn(a));
   const off = rows.filter((a) => !schedulingOn(a));
   if (query.sort === 'default') return [...on, ...off];
+  if (query.sort === 'manual') {
+    // 拖拽顺序是「管理员摆的展示顺序」，与「是否参与调度」无关；
+    // 但仍然先分区再按名次排，停用号不会因为排得靠前就插进在跑的号中间。
+    const rankOf = deps.orderRank;
+    // 没有顺序来源时保持后端顺序（分区内的相对顺序也不动），最不意外。
+    if (!rankOf) return [...on, ...off];
+    const byManual = (a: Account, b: Account) => {
+      const ra = rankOf(a);
+      const rb = rankOf(b);
+      if (ra === null && rb === null) return 0;
+      if (ra === null) return 1;
+      if (rb === null) return -1;
+      return ra - rb;
+    };
+    return [...on.sort(byManual), ...off.sort(byManual)];
+  }
 
   const cmp = comparatorFor(query.sort, deps, directionOf(query));
   return [...on.sort(cmp), ...off.sort(cmp)];

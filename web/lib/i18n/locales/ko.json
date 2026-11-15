@@ -345,7 +345,8 @@
     "date": "날짜",
     "account": "계정",
     "model": "모델",
-    "successRequests": "성공 요청"
+    "successRequests": "성공 요청",
+    "creditSeries": "사용 크레딧"
   },
   "accounts": {
     "badgeBanned": "● 차단됨",
@@ -643,7 +644,12 @@
     "colScheduling": "스케줄 참여",
     "schedulingOffTitle": "스케줄 참여 중지: 새 대화에 선택되지 않습니다. 출석 체크·토큰 유지·여행 작업은 그대로 실행됩니다. 켜면 재개",
     "todayGain": "오늘 +{n}",
-    "verifyDoneDetail": "전체 {total}개: 정상 {ok}, 세션 만료 {invalid}, 판정 불가 {unknown}."
+    "verifyDoneDetail": "전체 {total}개: 정상 {ok}, 세션 만료 {invalid}, 판정 불가 {unknown}.",
+    "sortManual": "사용자 지정 순서",
+    "sortManualHint": "아바타나 닉네임을 길게 눌러 드래그하면 순서를 바꿀 수 있습니다. 이 순서는 패널의 모든 사용자에게 적용되며 표시에만 영향을 줍니다(업스트림 계정 선택에는 영향 없음).",
+    "orderSaved": "계정 순서를 저장했습니다",
+    "orderSaveFailed": "계정 순서 저장에 실패했습니다",
+    "refreshOneCredits": "이 계정의 크레딧 새로고침"
   },
   "whatsNew": {
     "title": "이번 업데이트: v{version}",
@@ -800,7 +806,10 @@
     "rotate": "재발급",
     "copyFailed": "복사하지 못했습니다",
     "copyDone": "복사했습니다",
-    "endpointHint": "모든 키가 이 하나의 주소를 공유합니다. \"업스트림\"은 패널이 어느 계정 풀로 전달할지만 결정하며, 클라이언트가 접속하는 주소는 바뀌지 않습니다."
+    "endpointHint": "모든 키가 이 하나의 주소를 공유합니다. \"업스트림\"은 패널이 어느 계정 풀로 전달할지만 결정하며, 클라이언트가 접속하는 주소는 바뀌지 않습니다.",
+    "quotaDaily": "일일 Token 한도 (0 = 무제한)",
+    "quotaDailyHint": "서버 로컬 날짜 기준으로 집계되며 매일 0시에 초기화됩니다. 위의 총 할당량과 별개이며, 어느 하나라도 초과하면 호출이 거부됩니다",
+    "dailyUsed": "오늘 {used} / {quota}"
   },
   "upstreams": {
     "title": "다중 업스트림(계정 풀 그룹)",
@@ -969,7 +978,8 @@
     "deleteRuleTitle": "이 IP 규칙을 삭제할까요?",
     "deleteRuleDesc": "삭제하면 즉시 적용됩니다: 해당 대역은 더 이상 이 규칙의 적용을 받지 않습니다(허용과 차단 모두 해제됩니다).",
     "partialLoadFailed": "일부 데이터를 불러오지 못했습니다",
-    "notLoaded": "불러오지 못했습니다"
+    "notLoaded": "불러오지 못했습니다",
+    "reasonDailyQuota": "키의 일일 Token 한도가 소진되었습니다"
   },
   "models": {
     "title": "모델",

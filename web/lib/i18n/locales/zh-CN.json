@@ -345,7 +345,8 @@
     "date": "日期",
     "account": "账号",
     "model": "模型",
-    "successRequests": "成功请求"
+    "successRequests": "成功请求",
+    "creditSeries": "积分消耗"
   },
   "accounts": {
     "badgeBanned": "● 已封禁",
@@ -643,7 +644,12 @@
     "colScheduling": "参与调度",
     "schedulingOffTitle": "已停止参与调度：不会被选中处理新对话；签到、令牌保活与旅行等任务照常执行。打开即恢复接活",
     "todayGain": "今日 +{n}",
-    "verifyDoneDetail": "共 {total} 个：正常 {ok}，掉线 {invalid}，没测准 {unknown}。"
+    "verifyDoneDetail": "共 {total} 个：正常 {ok}，掉线 {invalid}，没测准 {unknown}。",
+    "sortManual": "自定义顺序",
+    "sortManualHint": "长按「头像或昵称」可拖动调整顺序；顺序对本面板所有用户生效，只影响显示，不影响上游选号。",
+    "orderSaved": "账号顺序已保存",
+    "orderSaveFailed": "保存账号顺序失败",
+    "refreshOneCredits": "刷新该账号积分"
   },
   "whatsNew": {
     "title": "本次更新：v{version}",
@@ -800,7 +806,10 @@
     "rotate": "换发",
     "copyFailed": "复制失败",
     "copyDone": "已复制",
-    "endpointHint": "所有密钥共用这一个地址；「上游」只决定面板把请求转发到哪套号池，不改变客户端要连的地址。"
+    "endpointHint": "所有密钥共用这一个地址；「上游」只决定面板把请求转发到哪套号池，不改变客户端要连的地址。",
+    "quotaDaily": "每日 Token 限额（0 = 不限）",
+    "quotaDailyHint": "按服务器本地日期计，每天 0 点自动恢复；与上面的总额度各自独立，任一超限即拒绝调用",
+    "dailyUsed": "今日 {used} / {quota}"
   },
   "upstreams": {
     "title": "多上游（账号池分组）",
@@ -969,7 +978,8 @@
     "deleteRuleTitle": "删除这条 IP 规则？",
     "deleteRuleDesc": "删除后立即生效：该网段不再受这条规则约束（放行或拦截都随之取消）。",
     "partialLoadFailed": "部分数据加载失败",
-    "notLoaded": "未取到"
+    "notLoaded": "未取到",
+    "reasonDailyQuota": "密钥今日 Token 额度已用尽"
   },
   "models": {
     "title": "模型中心",

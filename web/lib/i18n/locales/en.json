@@ -372,7 +372,8 @@
     "date": "Date",
     "account": "Account",
     "model": "Model",
-    "successRequests": "Successful requests"
+    "successRequests": "Successful requests",
+    "creditSeries": "Credits spent"
   },
   "accounts": {
     "badgeBanned": "● Banned",
@@ -670,7 +671,12 @@
     "colScheduling": "Scheduling",
     "schedulingOffTitle": "Not scheduled: never picked for new conversations; check-in, token keep-alive and travel keep running. Turn on to resume",
     "todayGain": "+{n} today",
-    "verifyDoneDetail": "Out of {total}: valid {ok}, signed out {invalid}, inconclusive {unknown}."
+    "verifyDoneDetail": "Out of {total}: valid {ok}, signed out {invalid}, inconclusive {unknown}.",
+    "sortManual": "Custom order",
+    "sortManualHint": "Long-press an avatar or nickname to drag rows into your own order. It applies to everyone using this panel and only affects display, not upstream account selection.",
+    "orderSaved": "Account order saved",
+    "orderSaveFailed": "Failed to save account order",
+    "refreshOneCredits": "Refresh this account's credits"
   },
   "whatsNew": {
     "title": "What's new in v{version}",
@@ -827,7 +833,10 @@
     "rotate": "Reissue",
     "copyFailed": "Copy failed",
     "copyDone": "Copied",
-    "endpointHint": "Every key shares this one address. The upstream binding only decides which pool the panel forwards to; the address your client uses never changes."
+    "endpointHint": "Every key shares this one address. The upstream binding only decides which pool the panel forwards to; the address your client uses never changes.",
+    "quotaDaily": "Daily token limit (0 = unlimited)",
+    "quotaDailyHint": "Counted per server-local day and reset at midnight. Independent of the total quota above — exceeding either one blocks calls",
+    "dailyUsed": "Today {used} / {quota}"
   },
   "upstreams": {
     "title": "Multiple upstreams (account pool groups)",
@@ -996,7 +1005,8 @@
     "deleteRuleTitle": "Delete this IP rule?",
     "deleteRuleDesc": "Takes effect immediately — the network stops matching this rule, whether it allowed or blocked.",
     "partialLoadFailed": "Some data failed to load",
-    "notLoaded": "Not loaded"
+    "notLoaded": "Not loaded",
+    "reasonDailyQuota": "key daily token limit exhausted"
   },
   "models": {
     "title": "Models",
