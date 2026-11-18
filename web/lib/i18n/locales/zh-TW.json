@@ -90,14 +90,14 @@
   "login": {
     "subtitle": "騰訊 CodeBuddy 帳號池管理 · OpenAI 相容反向代理閘道",
     "username": "使用者名稱",
+    "usernamePlaceholder": "使用者名稱（預設 admin）",
     "password": "密碼",
     "passwordPlaceholder": "請輸入密碼",
     "submit": "登入",
     "legal": "登入即表示您已獲得該系統的存取授權，所有操作將被記錄。",
     "emptySubmit": "使用者名稱或密碼為空：若使用了瀏覽器自動填入，請手動重新輸入一次密碼。",
     "expiredHint": "工作階段已過期，請重新登入。",
-    "initialPwdHint": "首次登入？隨機初始密碼在 data/initial-admin-password.txt，或服務日誌裡（journalctl -u workbuddy-web | grep -A3 初始管理員）。改過密碼後這份檔案會自動刪除。",
-    "usernamePlaceholder": "使用者名稱（預設 admin）"
+    "initialPwdHint": "首次登入？隨機初始密碼在 data/initial-admin-password.txt，或服務日誌裡（journalctl -u workbuddy-web | grep -A3 初始管理員）。改過密碼後這份檔案會自動刪除。"
   },
   "notFound": {
     "line1": "頁面",
@@ -277,6 +277,23 @@
     "creditsExpiryDaily": "最近一天（{time}）共 {amount} 積分到期"
   },
   "stats": {
+    "realtimeConcurrency": "當前併發",
+    "realtimeRpm": "RPM",
+    "realtimeTrend": "近 3 分鐘",
+    "realtimePeak": "峰值 {n}",
+    "realtimeCapacity": "上限 {c}",
+    "realtimeAverage": "3 分鐘均 {v}",
+    "realtimeUnavailable": "上游無法連線",
+    "customRange": "自訂",
+    "startDate": "開始日期",
+    "endDate": "結束日期",
+    "byAccount": "按帳號",
+    "byAccountModel": "帳號 × 模型",
+    "date": "日期",
+    "account": "帳號",
+    "model": "模型",
+    "successRequests": "成功請求",
+    "creditSeries": "積分消耗",
     "title": "用量統計",
     "description": "依時間、模型與金鑰維度統計 Token 消耗與請求量（每 60 秒自動重新整理；目前只統計{realm}）",
     "today": "今日",
@@ -336,17 +353,7 @@
     "costUnpriced": "另有 {n} 次未計價",
     "costNote": "按每次呼叫時刻的官方價目估算（分高峰/空閒、快取命中/未命中），僅供參考。上游真實扣的積分見上面的「今日積分」。",
     "colCost": "費用",
-    "costUnavailableHint": "該模型未收錄價目，顯示「—」而不是 0",
-    "customRange": "自訂",
-    "startDate": "開始日期",
-    "endDate": "結束日期",
-    "byAccount": "按帳號",
-    "byAccountModel": "帳號 × 模型",
-    "date": "日期",
-    "account": "帳號",
-    "model": "模型",
-    "successRequests": "成功請求",
-    "creditSeries": "積分消耗"
+    "costUnavailableHint": "該模型未收錄價目，顯示「—」而不是 0"
   },
   "accounts": {
     "badgeBanned": "● 已封禁",
@@ -396,6 +403,10 @@
     "groupCooling": "冷卻中",
     "groupStopped": "已停用",
     "sortDefault": "預設順序",
+    "sortManual": "自訂順序",
+    "sortManualHint": "長按「頭像或暱稱」可拖動調整順序；順序對本面板所有使用者生效，只影響顯示，不影響上游選號。",
+    "orderSaved": "帳號順序已儲存",
+    "orderSaveFailed": "儲存帳號順序失敗",
     "sortLabel": "排序方式",
     "sortRemain": "按有效期排序",
     "sortCredits": "按積分排序",
@@ -501,6 +512,7 @@
     "checkin": "簽到",
     "test": "連線測試",
     "refreshToken": "重新整理 Token",
+    "refreshOneCredits": "重新整理此帳號積分",
     "forceClearCooling": "強制退出冷卻與模型限流",
     "forceClearCoolingTitle": "強制退出該帳號的冷卻與模型限流？",
     "forceClearCoolingDesc": "將重新啟動上游容器，並清除該帳號的冷卻、熔斷、連敗降權與模型級限流狀態。若根因仍在，狀態可能很快再次出現；其它帳號與帳號憑證不會受影響。",
@@ -644,12 +656,7 @@
     "colScheduling": "參與調度",
     "schedulingOffTitle": "已停止參與調度：不會被選中處理新對話；簽到、Token 保活與旅行等任務照常執行。打開即恢復接活",
     "todayGain": "今日 +{n}",
-    "verifyDoneDetail": "共 {total} 個：正常 {ok}，離線 {invalid}，沒測準 {unknown}。",
-    "sortManual": "自訂順序",
-    "sortManualHint": "長按「頭像或暱稱」可拖動調整順序；順序對本面板所有使用者生效，只影響顯示，不影響上游選號。",
-    "orderSaved": "帳號順序已儲存",
-    "orderSaveFailed": "儲存帳號順序失敗",
-    "refreshOneCredits": "重新整理此帳號積分"
+    "verifyDoneDetail": "共 {total} 個：正常 {ok}，離線 {invalid}，沒測準 {unknown}。"
   },
   "whatsNew": {
     "title": "本次更新：v{version}",
@@ -725,6 +732,9 @@
     "daysPlaceholder": "天數",
     "maxIps": "最大 IP 數（0 = 不限）",
     "quotaTokens": "配額 Token（0 = 不限）",
+    "quotaDaily": "每日 Token 限額（0 = 不限）",
+    "quotaDailyHint": "按伺服器本地日期計，每天 0 點自動恢復；與上面的總額度各自獨立，任一超限即拒絕呼叫",
+    "dailyUsed": "今日 {used} / {quota}",
     "ipWhitelist": "IP 白名單（每行一個，支援 CIDR，留空 = 不限制）",
     "modelWhitelist": "模型白名單（逗號分隔，留空 = 該版本全部模型）",
     "modelPrefixNote": "在所選版本之內再限制到具體模型：`global:gpt-5.4` 是國際版模型，`glm-5.2` 是中國版模型。留空則不限制。",
@@ -796,6 +806,9 @@
     "upstreamTag": "上游：{name}",
     "upstreamDisabledSuffix": "（已停用）",
     "upstreamsFailed": "上游清單沒取到 —— 新建金鑰的「綁定上游」只會顯示預設項，先重試再建立。",
+    "customTokenLabel": "自訂金鑰（選填）",
+    "customTokenPlaceholder": "留空 = 自動產生 wbk_ 開頭的隨機金鑰",
+    "customTokenHint": "從其他閘道遷移時，可直接沿用原本的金鑰（如 sk-xxx），用戶端無需改設定。至少 16 個字元，只能用字母、數字、底線、點與連字號；太容易猜的會被拒絕。需在部署環境變數中設定 WB_KEY_CUSTOM_ENABLED=1 才可用。",
     "rotateDone": "已換發，新值已複製",
     "copyLegacyHint": "它建立於「可複製」功能之前，庫裡只留了雜湊。請用「換發」產生一個新值。",
     "rotateTitle": "換發新值？",
@@ -806,10 +819,7 @@
     "rotate": "換發",
     "copyFailed": "複製失敗",
     "copyDone": "已複製",
-    "endpointHint": "所有金鑰共用這一個位址；「上游」只決定面板把請求轉發到哪套號池，不改變用戶端要連的位址。",
-    "quotaDaily": "每日 Token 限額（0 = 不限）",
-    "quotaDailyHint": "按伺服器本地日期計，每天 0 點自動恢復；與上面的總額度各自獨立，任一超限即拒絕呼叫",
-    "dailyUsed": "今日 {used} / {quota}"
+    "endpointHint": "所有金鑰共用這一個位址；「上游」只決定面板把請求轉發到哪套號池，不改變用戶端要連的位址。"
   },
   "upstreams": {
     "title": "多上游（帳號池分組）",
@@ -969,6 +979,7 @@
     "reasonKeyDisabled": "密鑰已停用",
     "reasonKeyExpired": "密鑰已過期",
     "reasonQuotaExhausted": "密鑰 Token 額度已用盡",
+    "reasonDailyQuota": "密鑰今日 Token 額度已用盡",
     "reasonCreditQuota": "密鑰積分額度已用盡",
     "reasonIpNotAllowed": "來源 IP 不在密鑰白名單內",
     "reasonTooManyIps": "密鑰綁定的 IP 數超出上限",
@@ -978,8 +989,7 @@
     "deleteRuleTitle": "刪除這條 IP 規則？",
     "deleteRuleDesc": "刪除後立即生效：該網段不再受這條規則約束（放行或攔截都一併取消）。",
     "partialLoadFailed": "部分資料載入失敗",
-    "notLoaded": "未取得",
-    "reasonDailyQuota": "密鑰今日 Token 額度已用盡"
+    "notLoaded": "未取得"
   },
   "models": {
     "title": "模型中心",
@@ -1229,6 +1239,13 @@
     "runLogSchoolNotInPeriod": "[task_runner] {uid} school 活動非進行期（in_period=false），school 段跳過",
     "runLogSchoolFetchFailed": "[task_runner] {uid} school/tasks 拉取失敗: {err}",
     "dailyHint": "到點自動執行；與上游自帶排程器相互獨立",
+    "schedulerConflictTitle": "兩套排程都在跑",
+    "schedulerConflictDesc": "上游排程器與面板計畫同時開啟了 {tasks}。兩套都會執行（冪等，但沒必要），建議只保留一套。",
+    "schedulerKeepUpstream": "只保留上游",
+    "schedulerKeepPanel": "只保留面板",
+    "schedulerKeptUpstream": "已改為上游排程（面板的簽到/領取補償已關閉）",
+    "schedulerKeptPanel": "已改為面板計畫（上游的簽到/活躍回報已關閉）",
+    "schedulerReloadPending": "上游重新載入未完成",
     "dailyRan": "今日已跑",
     "dailyRunDone": "已執行",
     "dailyRunFailed": "未能執行",
@@ -1237,6 +1254,7 @@
     "planCardTitle": "計畫任務",
     "planDays": "天",
     "planDesc": "每 N 天自動把所有帳號的權杖重新整理一次（不看剩餘有效期）",
+    "keepaliveHint": "上游排程器還會在「保活時刻」重新整理權杖（預設每天 22:00）。不想讓它更新，可在 設定 → 上游 → 定時任務 關閉「自動保活」或改時刻；更新過於頻繁容易觸發 429。",
     "planDisabled": "未啟用",
     "planHour": "執行時刻",
     "planInterval": "間隔",
@@ -1278,15 +1296,7 @@
     "stateSkipped": "跳過",
     "stateFailed": "失敗",
     "viewByTask": "按任務",
-    "viewRaw": "原文",
-    "schedulerConflictTitle": "兩套排程都在跑",
-    "schedulerConflictDesc": "上游排程器與面板計畫同時開啟了 {tasks}。兩套都會執行（冪等，但沒必要），建議只保留一套。",
-    "schedulerKeepUpstream": "只保留上游",
-    "schedulerKeepPanel": "只保留面板",
-    "schedulerKeptUpstream": "已改為上游排程（面板的簽到/領取補償已關閉）",
-    "schedulerKeptPanel": "已改為面板計畫（上游的簽到/活躍回報已關閉）",
-    "schedulerReloadPending": "上游重新載入未完成",
-    "keepaliveHint": "上游排程器還會在「保活時刻」重新整理權杖（預設每天 22:00）。不想讓它更新，可在 設定 → 上游 → 定時任務 關閉「自動保活」或改時刻；更新過於頻繁容易觸發 429。"
+    "viewRaw": "原文"
   },
   "addAccount": {
     "title": "新增騰訊帳號 · {realm}",
@@ -1309,13 +1319,13 @@
     "shareText": "打開這個連結完成授權（瀏覽器裡登入即可，也可掃碼），之後會自動簽到並納入帳號池",
     "retry": "重新取得",
     "stateLost": "授權已失效（伺服端在等待期間重啟過），請重新取得",
-    "realmMismatch": "這個二維碼是另一個版本（國內 / 國際）的，請重新取得",
     "reloginTitle": "重登帳號「{name}」",
     "reloginDesc": "這次登入只更新該帳號的憑證（{realm}）；掃到其他帳號不會寫入。",
     "reloginPanelDisabled": "該帳號在本面板被「暫時停用」：重登只更新憑證，不會自動啟用它。",
     "accountMismatch": "掃到的是「{got}」，不是要重登的「{want}」；本次沒有寫入任何帳號，請用目標帳號重新掃碼。",
     "reviveStillDisabled": "憑證已更新，但上游仍標示「已停用」：{reason}",
-    "revivePending": "憑證已更新；上游還沒確認該帳號入池，已在後台繼續解除停用，稍後會自動重新整理。"
+    "revivePending": "憑證已更新；上游還沒確認該帳號入池，已在後台繼續解除停用，稍後會自動重新整理。",
+    "realmMismatch": "這個二維碼是另一個版本（國內 / 國際）的，請重新取得"
   },
   "region": {
     "HK": "中國香港",
@@ -1854,6 +1864,8 @@
     "proxyUpdateDesc": "一鍵更新下載發布包時用的代理。只認 http:// 與 https://（留空 = 與上面一致）。",
     "proxyUpdateEnv": "環境變數 WB_UPDATE_PROXY：{value}",
     "proxyScopeNote": "說明：住宅代理把國家／城市／會話寫進使用者名稱，一個帳號要一個獨立 IP 就給每條線路配一個不同的會話名，然後把帳號分別綁上去（或用「自動分配」鋪開）。「間隔」是同一個帳號多久重新挑一條出口 —— 頻繁換出口在風控眼裡是特徵。聊天流量由上游發出，需另見上游的 HTTP_PROXY 設定。",
+    "proxyChatScopeTitle": "聊天請求不走這裡",
+    "proxyChatScopeWarn": "這裡的全域代理只作用於面板自己的請求（登入 / 簽到 / 探活 / 拉模型）。模型呼叫由上游程序發出：必須給帳號綁定命名線路，或在上游設定 HTTP_PROXY，聊天才會走代理。目前沒有帳號綁定線路。",
     "proxyAdminRequired": "代理設定僅管理員可見",
     "proxyAdminRequiredDesc": "這一頁管理的是流量出口與代理憑證，只對管理員開放。需要調整請讓管理員操作。",
     "proxyNamePlaceholder": "例如 px-cn",
@@ -1895,9 +1907,7 @@
     "proxyBindingsManagerDesc": "每個帳號最多綁一條線路；選「預設（跟隨池策略）」就由池按策略分配。",
     "proxyAutoAssignDesc": "把一批還沒綁線路的帳號自動安排到這條線路上（挑人規則穩定，不會每次挑到不同的一批）。",
     "proxyGlobalSourceOff": "全域上游代理已關閉（不走兜底代理）",
-    "tabPricing": "計費價格",
-    "proxyChatScopeTitle": "聊天請求不走這裡",
-    "proxyChatScopeWarn": "這裡的全域代理只作用於面板自己的請求（登入 / 簽到 / 探活 / 拉模型）。模型呼叫由上游程序發出：必須給帳號綁定命名線路，或在上游設定 HTTP_PROXY，聊天才會走代理。目前沒有帳號綁定線路。"
+    "tabPricing": "計費價格"
   },
   "phrases": {
     "保底积分": "保底積分",
@@ -2039,6 +2049,8 @@
     "是否把客户端 IP（X-Forwarded-For / X-Real-IP）透传给上游。缺省关闭——不把内网/代理 IP 暴露给上游": "是否把客戶端 IP（X-Forwarded-For / X-Real-IP）透傳給上游。預設關閉——不把內網／代理 IP 暴露給上游",
     "压缩大请求体（gzip）": "壓縮大請求體（gzip）",
     "超过 64 KB 的对话请求先 gzip 压缩再发给上游。服务器出口带宽窄时长上下文的首字节能快 20 秒以上；短对话不压缩、无额外开销。上游不接受压缩时会自动改用未压缩重发": "超過 64 KB 的對話請求先以 gzip 壓縮再送給上游。伺服器出口頻寬窄時，長上下文的首位元組可快 20 秒以上；短對話不壓縮、無額外開銷。上游不接受壓縮時會自動改用未壓縮重送。",
+    "出站 HTTP/2": "出站 HTTP/2",
+    "让网关向腾讯发请求时优先协商 HTTP/2。默认关闭：现行 HTTP/1.1 路径经过长期验证；开启前请确认流式长连接与代理线路在目标网络可用": "讓閘道向騰訊發請求時優先協商 HTTP/2。預設關閉：現行 HTTP/1.1 路徑經過長期驗證；開啟前請確認串流長連線與代理線路在目標網路可用",
     "启用国际版路由": "啟用國際版路由",
     "开启后，realm=global 的账号走 workbuddy.ai（国际版模型与端点）。关闭 = 锁死纯 CN：此时国际版账号会被当成国内版账号发往国内端点，属配置错误": "開啟後，realm=global 的帳號走 workbuddy.ai（國際版模型與端點）。關閉 = 鎖死純 CN：此時國際版帳號會被當成中國版帳號發往中國端點，屬設定錯誤",
     "国际版 Chat 基址": "國際版 Chat 基址",
@@ -2131,10 +2143,9 @@
     "秒": "秒",
     "分钟": "分鐘",
     "请求上限（旧版上游）": "請求上限（舊版上游）",
+    "自定义密钥形态未启用：请设置环境变量 WB_KEY_CUSTOM_ENABLED=1 后重启": "自訂金鑰形態未啟用：請設定環境變數 WB_KEY_CUSTOM_ENABLED=1 後重新啟動",
     "账号页的「参与调度」开关走哪条路。**开启后**上游提供停用接口：关闭调度只摘除转发流量，签到与令牌保活照常执行（积分与凭证保持活跃）；不开启则回退为改文件名，那会让账号完全退出账号池、任务也一并停止。改动后**需重启上游容器**才生效（上游只在启动时读这个开关）。": "帳號頁的「參與調度」開關走哪條路。**開啟後**上游提供停用介面：關閉調度只摘除轉發流量，簽到與權杖保活照常執行（積分與憑證保持活躍）；不開啟則回退為改檔名，那會讓帳號完全退出帳號池、任務也一併停止。改動後**需重啟上游容器**才生效（上游只在啟動時讀這個開關）。",
-    "让「参与调度」开关只摘除转发流量（签到 / 保活照常、积分与凭证保持活跃）。不开启时关闭调度会回退为「改文件名」，账号会完全退出账号池、任务一并停止。**需重启上游容器生效**；且上游要求 api_key 非空，否则拒绝启动": "讓「參與調度」開關只摘除轉發流量（簽到 / 保活照常、積分與憑證保持活躍）。不開啟時關閉調度會回退為「改檔名」，帳號會完全退出帳號池、任務一併停止。**需重啟上游容器生效**；且上游要求 api_key 非空，否則拒絕啟動",
-    "出站 HTTP/2": "出站 HTTP/2",
-    "让网关向腾讯发请求时优先协商 HTTP/2。默认关闭：现行 HTTP/1.1 路径经过长期验证；开启前请确认流式长连接与代理线路在目标网络可用": "讓閘道向騰訊發請求時優先協商 HTTP/2。預設關閉：現行 HTTP/1.1 路徑經過長期驗證；開啟前請確認串流長連線與代理線路在目標網路可用"
+    "让「参与调度」开关只摘除转发流量（签到 / 保活照常、积分与凭证保持活跃）。不开启时关闭调度会回退为「改文件名」，账号会完全退出账号池、任务一并停止。**需重启上游容器生效**；且上游要求 api_key 非空，否则拒绝启动": "讓「參與調度」開關只摘除轉發流量（簽到 / 保活照常、積分與憑證保持活躍）。不開啟時關閉調度會回退為「改檔名」，帳號會完全退出帳號池、任務一併停止。**需重啟上游容器生效**；且上游要求 api_key 非空，否則拒絕啟動"
   },
   "redPacket": {
     "title": "紅包",
@@ -2254,22 +2265,6 @@
     "cleared": "已恢復預設價目",
     "invalidJson": "價目不是合法的 JSON",
     "overridden": "已自訂"
-  },
-  "version": {
-    "checking": "版本狀態：偵測中…",
-    "upstreamUpdate": "上游 {cur} → {latest}：有更新（領先 {n} 個提交）",
-    "checkedAt": "上次檢測：{when}（成功快取 6 小時；失敗 10 分鐘後重試）",
-    "upstreamUnknown": "上游 {cur}：無法確認 —— {msg}",
-    "badgeUpdate": "有更新",
-    "unknown": "版本未知",
-    "upstreamLatest": "上游 {cur}：已是最新",
-    "upstreamMissing": "上游：{msg}",
-    "managerLatest": "管理端 {cur}：已是最新",
-    "openSettings": "點擊開啟「設定 → 系統更新」查看詳情並視需要更新",
-    "refreshFailed": "（本次重新整理失敗：{msg}）",
-    "managerUpdate": "管理端 {cur} → {latest}：有更新",
-    "managerMissing": "管理端 {cur}：{msg}",
-    "managerUnknown": "管理端 {cur}：無法確認 —— {msg}"
   },
   "trace": {
     "title": "呼叫擷取",
@@ -2422,5 +2417,21 @@
     "adminTitle": "管理面來源（唯讀）",
     "adminHint": "管理面 /api 用 Cookie 工作階段，允許 `*` 等於把主控台交給任何網頁，所以只能在部署時用環境變數 WB_CORS_ORIGINS 設定（逗號分隔）。這裡顯示目前生效值。",
     "adminEmpty": "未設定（同源部署，預設）。/api 只接受與面板同源的請求。"
+  },
+  "version": {
+    "checking": "版本狀態：偵測中…",
+    "upstreamUpdate": "上游 {cur} → {latest}：有更新（領先 {n} 個提交）",
+    "checkedAt": "上次檢測：{when}（成功快取 6 小時；失敗 10 分鐘後重試）",
+    "upstreamUnknown": "上游 {cur}：無法確認 —— {msg}",
+    "badgeUpdate": "有更新",
+    "unknown": "版本未知",
+    "upstreamLatest": "上游 {cur}：已是最新",
+    "upstreamMissing": "上游：{msg}",
+    "managerLatest": "管理端 {cur}：已是最新",
+    "openSettings": "點擊開啟「設定 → 系統更新」查看詳情並視需要更新",
+    "refreshFailed": "（本次重新整理失敗：{msg}）",
+    "managerUpdate": "管理端 {cur} → {latest}：有更新",
+    "managerMissing": "管理端 {cur}：{msg}",
+    "managerUnknown": "管理端 {cur}：無法確認 —— {msg}"
   }
 }

@@ -90,14 +90,14 @@
   "login": {
     "subtitle": "Tencent CodeBuddy account pool console · OpenAI-compatible gateway",
     "username": "Username",
+    "usernamePlaceholder": "Username (default: admin)",
     "password": "Password",
     "passwordPlaceholder": "Enter your password",
     "submit": "Sign in",
     "legal": "Signing in confirms you are authorized to access this system; all actions are logged.",
     "emptySubmit": "Username or password is empty. If your browser auto-filled them, please type the password again manually.",
     "expiredHint": "Your session has expired. Please sign in again.",
-    "initialPwdHint": "First sign-in? The randomly generated initial password is in data/initial-admin-password.txt, or in the service log (journalctl -u workbuddy-web, look for the \"initial administrator account\" banner). This file is deleted automatically once you change the password.",
-    "usernamePlaceholder": "Username (default: admin)"
+    "initialPwdHint": "First sign-in? The randomly generated initial password is in data/initial-admin-password.txt, or in the service log (journalctl -u workbuddy-web, look for the \"initial administrator account\" banner). This file is deleted automatically once you change the password."
   },
   "notFound": {
     "line1": "Page",
@@ -304,6 +304,23 @@
     "creditsExpiryDaily": "{amount} credits expire on the nearest day ({time})"
   },
   "stats": {
+    "realtimeConcurrency": "In flight",
+    "realtimeRpm": "RPM",
+    "realtimeTrend": "Last 3 minutes",
+    "realtimePeak": "Peak {n}",
+    "realtimeCapacity": "Capacity {c}",
+    "realtimeAverage": "3-min avg {v}",
+    "realtimeUnavailable": "Upstream unreachable",
+    "customRange": "Custom",
+    "startDate": "Start date",
+    "endDate": "End date",
+    "byAccount": "By account",
+    "byAccountModel": "By account × model",
+    "date": "Date",
+    "account": "Account",
+    "model": "Model",
+    "successRequests": "Successful requests",
+    "creditSeries": "Credits spent",
     "title": "Usage",
     "description": "Token consumption and request volume by time, model and key (auto-refresh every 60s; currently {realm} only)",
     "today": "Today",
@@ -363,17 +380,7 @@
     "costUnpriced": "{n} calls not priced",
     "costNote": "Estimated with the list price in effect at each call (peak/off-peak, cache hit/miss). For reference only; the credits actually deducted are shown above.",
     "colCost": "Cost",
-    "costUnavailableHint": "Model has no price entry, so it shows — rather than 0",
-    "customRange": "Custom",
-    "startDate": "Start date",
-    "endDate": "End date",
-    "byAccount": "By account",
-    "byAccountModel": "By account × model",
-    "date": "Date",
-    "account": "Account",
-    "model": "Model",
-    "successRequests": "Successful requests",
-    "creditSeries": "Credits spent"
+    "costUnavailableHint": "Model has no price entry, so it shows — rather than 0"
   },
   "accounts": {
     "badgeBanned": "● Banned",
@@ -423,6 +430,10 @@
     "groupCooling": "Cooling down",
     "groupStopped": "Stopped",
     "sortDefault": "Default order",
+    "sortManual": "Custom order",
+    "sortManualHint": "Long-press an avatar or nickname to drag rows into your own order. It applies to everyone using this panel and only affects display, not upstream account selection.",
+    "orderSaved": "Account order saved",
+    "orderSaveFailed": "Failed to save account order",
     "sortLabel": "Sort order",
     "sortRemain": "By token expiry",
     "sortCredits": "By credits",
@@ -528,6 +539,7 @@
     "checkin": "Check in",
     "test": "Connectivity test",
     "refreshToken": "Refresh token",
+    "refreshOneCredits": "Refresh this account's credits",
     "forceClearCooling": "Force-clear cooldown and model limits",
     "forceClearCoolingTitle": "Force-clear this account's cooldown and model limits?",
     "forceClearCoolingDesc": "This restarts the upstream container and clears this account's cooldown, breaker, degradation and model-level rate-limit state. If the root cause remains, the state may return quickly. Credentials and other accounts are not affected.",
@@ -671,12 +683,7 @@
     "colScheduling": "Scheduling",
     "schedulingOffTitle": "Not scheduled: never picked for new conversations; check-in, token keep-alive and travel keep running. Turn on to resume",
     "todayGain": "+{n} today",
-    "verifyDoneDetail": "Out of {total}: valid {ok}, signed out {invalid}, inconclusive {unknown}.",
-    "sortManual": "Custom order",
-    "sortManualHint": "Long-press an avatar or nickname to drag rows into your own order. It applies to everyone using this panel and only affects display, not upstream account selection.",
-    "orderSaved": "Account order saved",
-    "orderSaveFailed": "Failed to save account order",
-    "refreshOneCredits": "Refresh this account's credits"
+    "verifyDoneDetail": "Out of {total}: valid {ok}, signed out {invalid}, inconclusive {unknown}."
   },
   "whatsNew": {
     "title": "What's new in v{version}",
@@ -752,6 +759,9 @@
     "daysPlaceholder": "Days",
     "maxIps": "Max IPs (0 = unlimited)",
     "quotaTokens": "Token quota (0 = unlimited)",
+    "quotaDaily": "Daily token limit (0 = unlimited)",
+    "quotaDailyHint": "Counted per server-local day and reset at midnight. Independent of the total quota above — exceeding either one blocks calls",
+    "dailyUsed": "Today {used} / {quota}",
     "ipWhitelist": "IP allowlist (one per line, CIDR supported, empty = unrestricted)",
     "modelWhitelist": "Model allowlist (comma separated, empty = every model of that edition)",
     "modelPrefixNote": "Narrows to specific models within the pinned edition: `global:gpt-5.4` is a Global-edition model, `glm-5.2` a China-edition one. Leave empty for no restriction.",
@@ -823,6 +833,9 @@
     "upstreamTag": "Upstream: {name}",
     "upstreamDisabledSuffix": " (disabled)",
     "upstreamsFailed": "Could not load the upstream list — new keys will only offer the default upstream. Retry before creating one.",
+    "customTokenLabel": "Custom key (optional)",
+    "customTokenPlaceholder": "Leave blank to auto-generate a random wbk_ key",
+    "customTokenHint": "When migrating from another gateway, reuse your existing key (e.g. sk-xxx) so clients need no reconfiguration. At least 16 characters; only letters, digits, underscore, dot and hyphen are allowed. Easily guessed keys are rejected. Requires WB_KEY_CUSTOM_ENABLED=1 in the deployment environment.",
     "rotateDone": "Reissued - new value copied",
     "copyLegacyHint": "It was created before keys were stored recoverably, so only its hash remains. Use Reissue to get a new value.",
     "rotateTitle": "Reissue this key?",
@@ -833,10 +846,7 @@
     "rotate": "Reissue",
     "copyFailed": "Copy failed",
     "copyDone": "Copied",
-    "endpointHint": "Every key shares this one address. The upstream binding only decides which pool the panel forwards to; the address your client uses never changes.",
-    "quotaDaily": "Daily token limit (0 = unlimited)",
-    "quotaDailyHint": "Counted per server-local day and reset at midnight. Independent of the total quota above — exceeding either one blocks calls",
-    "dailyUsed": "Today {used} / {quota}"
+    "endpointHint": "Every key shares this one address. The upstream binding only decides which pool the panel forwards to; the address your client uses never changes."
   },
   "upstreams": {
     "title": "Multiple upstreams (account pool groups)",
@@ -996,6 +1006,7 @@
     "reasonKeyDisabled": "key is disabled",
     "reasonKeyExpired": "key has expired",
     "reasonQuotaExhausted": "key token quota exhausted",
+    "reasonDailyQuota": "key daily token limit exhausted",
     "reasonCreditQuota": "key credit quota exhausted",
     "reasonIpNotAllowed": "source IP not in the key's allowlist",
     "reasonTooManyIps": "key reached its IP count limit",
@@ -1005,8 +1016,7 @@
     "deleteRuleTitle": "Delete this IP rule?",
     "deleteRuleDesc": "Takes effect immediately — the network stops matching this rule, whether it allowed or blocked.",
     "partialLoadFailed": "Some data failed to load",
-    "notLoaded": "Not loaded",
-    "reasonDailyQuota": "key daily token limit exhausted"
+    "notLoaded": "Not loaded"
   },
   "models": {
     "title": "Models",
@@ -1256,6 +1266,13 @@
     "runLogSchoolNotInPeriod": "[task_runner] {uid} school activity not in period (in_period=false); school section skipped",
     "runLogSchoolFetchFailed": "[task_runner] {uid} school/tasks fetch failed: {err}",
     "dailyHint": "Runs automatically at the set hour; independent of the upstream scheduler",
+    "schedulerConflictTitle": "Two schedulers are active",
+    "schedulerConflictDesc": "The upstream scheduler and the panel plan both enable {tasks}. Both will run (idempotent, but redundant); keep only one.",
+    "schedulerKeepUpstream": "Keep upstream",
+    "schedulerKeepPanel": "Keep panel",
+    "schedulerKeptUpstream": "Now using the upstream scheduler for overlapping tasks (panel check-in/compensation disabled)",
+    "schedulerKeptPanel": "Now using the panel plan for overlapping tasks (upstream check-in/activity disabled)",
+    "schedulerReloadPending": "Upstream reload pending",
     "dailyRan": "Ran today",
     "dailyRunDone": "Started",
     "dailyRunFailed": "Could not start",
@@ -1264,6 +1281,7 @@
     "planCardTitle": "Scheduled tasks",
     "planDays": "days",
     "planDesc": "Refresh every account's token every N days, regardless of remaining validity",
+    "keepaliveHint": "The upstream scheduler also refreshes tokens at its keep-alive hours (default 22:00 daily). To stop it, turn off “Auto keep-alive” or change the hours under Settings → Upstream → Scheduled tasks. Refreshing too often can trigger HTTP 429.",
     "planDisabled": "Not enabled",
     "planHour": "Run at",
     "planInterval": "Interval",
@@ -1305,15 +1323,7 @@
     "stateSkipped": "Skipped",
     "stateFailed": "Failed",
     "viewByTask": "By task",
-    "viewRaw": "Raw log",
-    "schedulerConflictTitle": "Two schedulers are active",
-    "schedulerConflictDesc": "The upstream scheduler and the panel plan both enable {tasks}. Both will run (idempotent, but redundant); keep only one.",
-    "schedulerKeepUpstream": "Keep upstream",
-    "schedulerKeepPanel": "Keep panel",
-    "schedulerKeptUpstream": "Now using the upstream scheduler for overlapping tasks (panel check-in/compensation disabled)",
-    "schedulerKeptPanel": "Now using the panel plan for overlapping tasks (upstream check-in/activity disabled)",
-    "schedulerReloadPending": "Upstream reload pending",
-    "keepaliveHint": "The upstream scheduler also refreshes tokens at its keep-alive hours (default 22:00 daily). To stop it, turn off “Auto keep-alive” or change the hours under Settings → Upstream → Scheduled tasks. Refreshing too often can trigger HTTP 429."
+    "viewRaw": "Raw log"
   },
   "addAccount": {
     "title": "Add Tencent account · {realm}",
@@ -1336,13 +1346,13 @@
     "shareText": "Open this link to authorise (sign in with a browser, or scan the code). The account is then checked in and added automatically",
     "retry": "Get a new code",
     "stateLost": "Authorization is no longer valid (the server restarted while waiting). Please request a new one",
-    "realmMismatch": "This QR code belongs to the other edition (CN / Global). Please request a new one",
     "reloginTitle": "Sign in again: {name}",
     "reloginDesc": "This login only refreshes that account’s credentials ({realm}); scanning a different account will not be written.",
     "reloginPanelDisabled": "This account is paused in this panel: signing in again refreshes its credentials but does not re-enable it.",
     "accountMismatch": "You scanned “{got}”, not “{want}”. Nothing was written — please scan again with the target account.",
     "reviveStillDisabled": "Credentials updated, but the upstream still marks this account as disabled: {reason}",
-    "revivePending": "Credentials updated. The upstream has not confirmed the account is back in the pool yet; clearing the disabled flag continues in the background and the list refreshes shortly."
+    "revivePending": "Credentials updated. The upstream has not confirmed the account is back in the pool yet; clearing the disabled flag continues in the background and the list refreshes shortly.",
+    "realmMismatch": "This QR code belongs to the other edition (CN / Global). Please request a new one"
   },
   "region": {
     "HK": "Hong Kong SAR China",
@@ -1881,6 +1891,8 @@
     "proxyUpdateDesc": "Used when one-click update downloads the release package. http:// and https:// only (empty = same as above).",
     "proxyUpdateEnv": "WB_UPDATE_PROXY environment variable: {value}",
     "proxyScopeNote": "Note: residential proxies put country / city / session in the username — give each route its own session name for a separate IP, then bind accounts to different routes (or use “auto-assign”). “Interval” is how long one account keeps the same exit before re-picking — frequent egress changes are a risk-control signal. Chat traffic leaves from the upstream; see its HTTP_PROXY settings.",
+    "proxyChatScopeTitle": "Chat requests do not use this proxy",
+    "proxyChatScopeWarn": "The global proxy here only covers the panel’s own requests (login / check-in / probing / model list). Chat traffic leaves from the upstream process: bind accounts to a named route, or configure HTTP_PROXY on the upstream, or chat will go direct. No account is bound to a route right now.",
     "proxyAdminRequired": "Proxy settings are admin-only",
     "proxyAdminRequiredDesc": "This page controls traffic egress and proxy credentials, so it is limited to administrators. Ask an admin to make changes.",
     "proxyNamePlaceholder": "e.g. px-cn",
@@ -1922,9 +1934,7 @@
     "proxyBindingsManagerDesc": "Each account uses at most one route; pick “Default (follow pool)” to let the pool choose.",
     "proxyAutoAssignDesc": "Assign a batch of not-yet-bound accounts to this route (the picking order is stable, so the same batch is chosen every time).",
     "proxyGlobalSourceOff": "Global upstream proxy is off (no fallback proxy)",
-    "tabPricing": "Pricing",
-    "proxyChatScopeTitle": "Chat requests do not use this proxy",
-    "proxyChatScopeWarn": "The global proxy here only covers the panel’s own requests (login / check-in / probing / model list). Chat traffic leaves from the upstream process: bind accounts to a named route, or configure HTTP_PROXY on the upstream, or chat will go direct. No account is bound to a route right now."
+    "tabPricing": "Pricing"
   },
   "phrases": {
     "保底积分": "Credit floor",
@@ -2066,6 +2076,8 @@
     "是否把客户端 IP（X-Forwarded-For / X-Real-IP）透传给上游。缺省关闭——不把内网/代理 IP 暴露给上游": "Whether to forward the client IP (X-Forwarded-For / X-Real-IP) upstream. Off by default, so internal or proxy IPs are not exposed to upstream",
     "压缩大请求体（gzip）": "Compress large request bodies (gzip)",
     "超过 64 KB 的对话请求先 gzip 压缩再发给上游。服务器出口带宽窄时长上下文的首字节能快 20 秒以上；短对话不压缩、无额外开销。上游不接受压缩时会自动改用未压缩重发": "Chat requests larger than 64 KB are gzip-compressed before being sent upstream. With a narrow server uplink this cuts more than 20 seconds off the first byte for long contexts; short chats are sent uncompressed with no overhead. If upstream rejects the compressed body, the request is automatically resent uncompressed.",
+    "出站 HTTP/2": "Outbound HTTP/2",
+    "让网关向腾讯发请求时优先协商 HTTP/2。默认关闭：现行 HTTP/1.1 路径经过长期验证；开启前请确认流式长连接与代理线路在目标网络可用": "Prefer HTTP/2 when the gateway calls Tencent. Off by default: the current HTTP/1.1 path is long-validated; before enabling, confirm streaming long connections and proxy routes work on the target network.",
     "启用国际版路由": "Enable Global-edition routing",
     "开启后，realm=global 的账号走 workbuddy.ai（国际版模型与端点）。关闭 = 锁死纯 CN：此时国际版账号会被当成国内版账号发往国内端点，属配置错误": "When on, realm=global accounts use workbuddy.ai (Global models and endpoints). Turning it off locks the deployment to China only: Global accounts are then sent to the China endpoints as if they were China accounts, which is a misconfiguration",
     "国际版 Chat 基址": "Global chat base URL",
@@ -2158,10 +2170,9 @@
     "秒": "sec",
     "分钟": "min",
     "请求上限（旧版上游）": "Request limit (legacy upstream)",
+    "自定义密钥形态未启用：请设置环境变量 WB_KEY_CUSTOM_ENABLED=1 后重启": "Custom key format is disabled: set the WB_KEY_CUSTOM_ENABLED=1 environment variable and restart",
     "账号页的「参与调度」开关走哪条路。**开启后**上游提供停用接口：关闭调度只摘除转发流量，签到与令牌保活照常执行（积分与凭证保持活跃）；不开启则回退为改文件名，那会让账号完全退出账号池、任务也一并停止。改动后**需重启上游容器**才生效（上游只在启动时读这个开关）。": "Which path the \"Scheduling\" switch on the Accounts page takes. **When enabled**, the upstream provides a disable endpoint: turning scheduling off only removes the account from traffic, while check-in and token keep-alive keep running (credits and credentials stay live). With it off, the panel falls back to renaming the file, which takes the account fully out of the pool and stops its jobs too. A change **requires an upstream container restart** (the upstream reads this switch only at startup).",
-    "让「参与调度」开关只摘除转发流量（签到 / 保活照常、积分与凭证保持活跃）。不开启时关闭调度会回退为「改文件名」，账号会完全退出账号池、任务一并停止。**需重启上游容器生效**；且上游要求 api_key 非空，否则拒绝启动": "Makes the \"Scheduling\" switch remove the account from traffic only (check-in / keep-alive keep running, credits and credentials stay live). With it off, turning scheduling off falls back to renaming the file, which takes the account fully out of the pool and stops its jobs. **Requires an upstream container restart**; the upstream also refuses to start with an empty api_key",
-    "出站 HTTP/2": "Outbound HTTP/2",
-    "让网关向腾讯发请求时优先协商 HTTP/2。默认关闭：现行 HTTP/1.1 路径经过长期验证；开启前请确认流式长连接与代理线路在目标网络可用": "Prefer HTTP/2 when the gateway calls Tencent. Off by default: the current HTTP/1.1 path is long-validated; before enabling, confirm streaming long connections and proxy routes work on the target network."
+    "让「参与调度」开关只摘除转发流量（签到 / 保活照常、积分与凭证保持活跃）。不开启时关闭调度会回退为「改文件名」，账号会完全退出账号池、任务一并停止。**需重启上游容器生效**；且上游要求 api_key 非空，否则拒绝启动": "Makes the \"Scheduling\" switch remove the account from traffic only (check-in / keep-alive keep running, credits and credentials stay live). With it off, turning scheduling off falls back to renaming the file, which takes the account fully out of the pool and stops its jobs. **Requires an upstream container restart**; the upstream also refuses to start with an empty api_key"
   },
   "redPacket": {
     "title": "Red packets",
@@ -2281,22 +2292,6 @@
     "cleared": "Default prices restored",
     "invalidJson": "The price table is not valid JSON",
     "overridden": "Custom"
-  },
-  "version": {
-    "checking": "Version: checking…",
-    "upstreamUpdate": "Upstream {cur} → {latest}: update available ({n} commits ahead)",
-    "checkedAt": "Last checked: {when} (success cached for 6h; failures retried after 10 min)",
-    "upstreamUnknown": "Upstream {cur}: cannot confirm — {msg}",
-    "badgeUpdate": "update",
-    "unknown": "version ?",
-    "upstreamLatest": "Upstream {cur}: up to date",
-    "upstreamMissing": "Upstream: {msg}",
-    "managerLatest": "Panel {cur}: up to date",
-    "openSettings": "Click to open Settings → Updates for details",
-    "refreshFailed": "(refresh failed: {msg})",
-    "managerUpdate": "Panel {cur} → {latest}: update available",
-    "managerMissing": "Panel {cur}: {msg}",
-    "managerUnknown": "Panel {cur}: cannot confirm — {msg}"
   },
   "trace": {
     "title": "Request traces",
@@ -2449,5 +2444,21 @@
     "adminTitle": "Admin surface origins (read-only)",
     "adminHint": "The /api admin surface uses cookie sessions, so allowing `*` there would hand the console to any web page. It can only be configured at deploy time via WB_CORS_ORIGINS (comma-separated). This shows the current effective value.",
     "adminEmpty": "Not configured (same-origin deployment, the default). /api only accepts requests from the panel's own origin."
+  },
+  "version": {
+    "checking": "Version: checking…",
+    "upstreamUpdate": "Upstream {cur} → {latest}: update available ({n} commits ahead)",
+    "checkedAt": "Last checked: {when} (success cached for 6h; failures retried after 10 min)",
+    "upstreamUnknown": "Upstream {cur}: cannot confirm — {msg}",
+    "badgeUpdate": "update",
+    "unknown": "version ?",
+    "upstreamLatest": "Upstream {cur}: up to date",
+    "upstreamMissing": "Upstream: {msg}",
+    "managerLatest": "Panel {cur}: up to date",
+    "openSettings": "Click to open Settings → Updates for details",
+    "refreshFailed": "(refresh failed: {msg})",
+    "managerUpdate": "Panel {cur} → {latest}: update available",
+    "managerMissing": "Panel {cur}: {msg}",
+    "managerUnknown": "Panel {cur}: cannot confirm — {msg}"
   }
 }
