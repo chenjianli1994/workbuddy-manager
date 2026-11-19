@@ -104,6 +104,59 @@ if (-not (Test-Path (Join-Path $upstream 'config.json'))) {
     exit 1
 }
 
+# ── 1.5 进程树归属自检 ─────────────────────────────────────────
+# dsh 的 subprocess 插件结束一条命令用的是 `taskkill /PID <pid> /T /F`
+# （packages/subprocess/subprocess-local/lib/types/spawn.js 里的 taskkillProcessTree）。
+# `/T` 顺着 ParentProcessId 把**整棵子树**一起终结，所以只要上游 wb2api 或管理端是
+# 从 dsh 会话里启动的，dsh 一退出/重启（含面板上的重启按钮走 quickrestart）就会
+# 把它们一起收走 —— 这就是「每次重启 dsh，反代也跟着停」的原因。
+#
+# 出路是把启动动作转交给计划任务 wb-services：它的父进程是 Task Scheduler，
+# 服务从那棵树下诞生，父链跟 dsh 再无关系，之后怎么重启 dsh 都够不到。
+function Get-DshAncestorId {
+    $current = $PID
+    for ($i = 0; $i -lt 12; $i++) {
+        $self = Get-CimInstance Win32_Process -Filter "ProcessId=$current" -ErrorAction SilentlyContinue
+        if (-not $self) { return 0 }
+        $parentId = $self.ParentProcessId
+        if (-not $parentId) { return 0 }
+        $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$parentId" -ErrorAction SilentlyContinue
+        if (-not $parent) { return 0 }
+        if ($parent.Name -eq 'node.exe' -and
+            $parent.CommandLine -match 'dsh\\apps\\cli\\lib\\bin\.js|subprocess-local\\lib\\runner\.js') {
+            return [int]$parent.ProcessId
+        }
+        $current = $parentId
+    }
+    return 0
+}
+
+$dshAncestor = Get-DshAncestorId
+if ($dshAncestor) {
+    Warn '============================================================'
+    Warn "检测到本脚本挂在 dsh 的进程树里（祖先 PID $dshAncestor）。"
+    Warn '  dsh 关闭或重启时会用 taskkill /T 杀整棵子树，'
+    Warn '  从这里启动的上游和面板会被一起带走。'
+    Warn '============================================================'
+    if (Get-ScheduledTask -TaskName 'wb-services' -ErrorAction SilentlyContinue) {
+        Warn '改为交给计划任务 wb-services 启动（父进程是 Task Scheduler，与 dsh 无关）…'
+        Start-ScheduledTask -TaskName 'wb-services'
+        $managerOk  = Wait-Url $managerHealth 90
+        $upstreamOk = Wait-Url $upstreamHealth 30
+        if ($managerOk) {
+            Ok '管理端已在独立进程树中就绪（127.0.0.1:7864）。'
+            if ($upstreamOk) { Ok '上游已在独立进程树中就绪（127.0.0.1:7863）。' }
+            else { Warn '上游 30 秒内未就绪，面板「设置 → 上游」可看连接状态。' }
+            if (-not $NoBrowser) { Start-Process $managerUrl }
+            exit 0
+        }
+        Fail '计划任务已触发，但 90 秒内管理端未就绪；看 data\manager.err.log 与 data\logs\'
+        exit 1
+    }
+    Warn '计划任务 wb-services 不存在，只能就地启动 —— dsh 重启仍会带走服务。'
+    Warn '建议先运行：windows\services-task.ps1 register'
+}
+
 # ── 2. 前端产物 ────────────────────────────────────────────────
 if (-not (Test-Path $webOut)) {
     Warn '前端产物 web\out 不存在，开始构建（需要 Node.js，约 1 分钟）...'

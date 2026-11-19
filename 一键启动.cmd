@@ -18,14 +18,27 @@ REM together with dsh. A task-launched process belongs to Task Scheduler (its
 REM parent is taskhostw), with its own session and job: closing a terminal cannot
 REM reach it.
 schtasks /query /tn wb-services >nul 2>&1
+if not errorlevel 1 goto run
+
+REM Task missing: register it (windows\services-task.ps1 register) instead of
+REM falling back to a console-attached run. register is idempotent and always
+REM rewrites the action through wscript + run-hidden.vbs, so it also repairs a
+REM task whose action was edited to call powershell.exe directly - that variant
+REM flashes a console window on every trigger.
+echo Scheduled task wb-services is missing - registering it ...
+powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0windows\services-task.ps1" register
+schtasks /query /tn wb-services >nul 2>&1
 if errorlevel 1 goto direct
 
+:run
 echo Starting via scheduled task wb-services ...
 schtasks /run /tn wb-services >nul 2>&1
 goto wait
 
 :direct
-echo Scheduled task not found - starting directly (this window must stay open).
+echo Could not register the scheduled task - starting directly instead.
+echo WARNING: the panel now lives in THIS console; closing this window or
+echo          restarting dsh will take it down with it.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start-panel.ps1"
 echo.
 pause

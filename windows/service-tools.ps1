@@ -7,6 +7,16 @@
 #
 # 与同目录 start.ps1 的区别：start.ps1 是前台运行（关窗口即停），本脚本用 Start-Process
 # 拉起独立进程，关掉终端也不影响；日志落在 data\manager.out.log 与 data\manager.err.log。
+#
+# 日志为什么要归档
+# ----------------
+# Start-Process 的 -RedirectStandardOutput/-RedirectStandardError **每次启动都会截断**
+# 目标文件（PowerShell 没有「重定向并追加」这个选项）。结果是：面板每重启一次，上一轮
+# 的日志就整段消失。2026-11-17 排查「进程为什么自己关闭」时，15:16:36 那次启动把 14:38
+# 那一轮的日志冲得一个字节不剩，只能去翻 Security 4688 审计日志才还原出时间线。
+#
+# 现在改为：每次启动前把上一轮的日志重命名进 data\logs\manager-<时间戳>.log（保留最近
+# 30 组），新启动写一份干净的 data\manager.*.log。要回溯历史就看 data\logs\。
 param(
     [Parameter(Position = 0)]
     [ValidateSet('start', 'stop', 'status', 'restart')]
@@ -18,9 +28,15 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $scriptDir
 # Python 解释器：预置运行时（.runtime\python）优先，uv 虚拟环境（.venv）兜底
 . (Join-Path $scriptDir 'python-env.ps1')
-$python = Get-WbPython -Root $root
-$outLog = Join-Path $root 'data\manager.out.log'
-$errLog = Join-Path $root 'data\manager.err.log'
+# 服务进程用 pythonw.exe：进程名是 pythonw，别的会话跑
+# `Get-Process python | Stop-Process -Force` 时不会把它一起结束（详见 python-env.ps1）。
+$python = Get-WbPythonw -Root $root
+$dataDir = Join-Path $root 'data'
+$logDir = Join-Path $dataDir 'logs'
+$outLog = Join-Path $dataDir 'manager.out.log'
+$errLog = Join-Path $dataDir 'manager.err.log'
+# 归档保留组数（out+err 算一组）
+$LogKeep = 30
 
 # 监听地址与端口从 .env 读（与 start.ps1 同一处配置）
 $bindHost = '127.0.0.1'
@@ -55,6 +71,78 @@ function Get-ManagerProcess {
     } | Where-Object { $_ })
 }
 
+# 把上一轮日志挪进 data\logs\（-RedirectStandardOutput 只能截断，不能追加）
+function Backup-ManagerLogs {
+    if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force $logDir | Out-Null }
+    $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
+    $moved = @()
+    foreach ($src in @($outLog, $errLog)) {
+        if (-not (Test-Path $src)) { continue }
+        $item = Get-Item $src
+        if ($item.Length -eq 0) { Remove-Item $src -Force; continue }
+        # 空文件直接删；非空的按原修改时间归档，时间戳才是它真正最后一次写入的时刻
+        $ts = $item.LastWriteTime.ToString('yyyyMMdd-HHmmss')
+        $base = [IO.Path]::GetFileNameWithoutExtension($src)   # manager.out / manager.err
+        $dest = Join-Path $logDir ("{0}.{1}.log" -f $base, $ts)
+        $n = 1
+        while (Test-Path $dest) {
+            $dest = Join-Path $logDir ("{0}.{1}-{2}.log" -f $base, $ts, $n)
+            $n++
+        }
+        try {
+            Move-Item -Path $src -Destination $dest -Force -ErrorAction Stop
+            $moved += $dest
+        } catch {
+            # 文件被占用（比如还有旧进程持有句柄）就放弃归档，但绝不让启动失败
+            Write-Warning "归档 $src 失败（可能被占用）：$($_.Exception.Message)"
+        }
+    }
+    if ($moved) { Write-Host "上一轮日志已归档：$(Split-Path -Leaf $moved[0]) 等 $($moved.Count) 个 → data\logs\" }
+
+    # 只保留最近 $LogKeep 组（按修改时间倒序，超出部分删掉）
+    $old = Get-ChildItem $logDir -Filter '*.log' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -Skip $LogKeep
+    if ($old) {
+        $old | Remove-Item -Force -ErrorAction SilentlyContinue
+        Write-Host "已清理 $($old.Count) 个过期日志（保留最近 $LogKeep 组）"
+    }
+
+    # 抛掉没用到的变量，避免 PSScriptAnalyzer 噪声（$stamp 仅在需要时可复用）
+    $null = $stamp
+}
+
+# 本进程是否挂在 dsh 的进程树里；命中则返回那个 node 宿主。
+#
+# dsh 的 subprocess 插件清理一条命令用的是 `taskkill /PID <pid> /T /F`
+# （见 packages/subprocess/subprocess-local/lib/types/spawn.js 的 taskkillProcessTree，
+#  第 78 行 spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'])）。
+# `/T` 顺着 ParentProcessId 把整棵子树一起终结 —— 所以只要面板或上游反代是从 dsh
+# 会话里启动的，哪怕中间隔了 Start-Process，dsh 一退出（含「重启 dsh」按钮触发的
+# quickrestart），服务就会被一起带走。2026-11-18 15:05 那次 dsh 重启后 7864 面板
+# 消失就是这个原因；两个 wb2api 之所以躲过，只是它们的父进程早就退出、链断成了孤儿。
+#
+# 正常启动路径的祖先链是 svchost（计划任务）或 explorer（双击），探测不到。
+function Get-DshAncestor {
+    $current = $PID
+    for ($i = 0; $i -lt 12; $i++) {
+        $self = Get-CimInstance Win32_Process -Filter "ProcessId=$current" -ErrorAction SilentlyContinue
+        if (-not $self) { return $null }
+        $parentId = $self.ParentProcessId
+        if (-not $parentId) { return $null }
+        $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$parentId" -ErrorAction SilentlyContinue
+        if (-not $parent) { return $null }
+        if ($parent.Name -eq 'node.exe' -and
+            $parent.CommandLine -match 'dsh\\apps\\cli\\lib\\bin\.js|subprocess-local\\lib\\runner\.js') {
+            return [pscustomobject]@{
+                Id          = $parent.ProcessId
+                CommandLine = $parent.CommandLine
+            }
+        }
+        $current = $parentId
+    }
+    return $null
+}
+
 function Stop-Manager {
     $upstreamStop = Join-Path $root 'upstream\stop-workbuddy2api.cmd'
     if (Test-Path $upstreamStop) {
@@ -71,6 +159,34 @@ function Stop-Manager {
 }
 
 function Start-Manager {
+    # 在 dsh 会话里被调用时，把活转交给计划任务，让服务从 svchost 分支重新诞生。
+    # 就地启动等于把面板和上游挂进 dsh 树，dsh 一重启就被 taskkill /T 收走
+    # （详见 Get-DshAncestor 上方注释）。
+    $dsh = Get-DshAncestor
+    if ($dsh) {
+        Write-Host "检测到本进程挂在 dsh 的进程树里（祖先 PID $($dsh.Id)）。"
+        Write-Host '  dsh 退出或重启时用 taskkill /T 终结整棵子树，服务会被一起带走。'
+        $task = Get-ScheduledTask -TaskName 'wb-services' -ErrorAction SilentlyContinue
+        if ($task) {
+            Write-Host '  改为交给计划任务 wb-services 启动（父进程是 Task Scheduler，与 dsh 无关）…'
+            Start-ScheduledTask -TaskName 'wb-services'
+            $healthUrl = "http://$(Get-WbConnectHost $bindHost):$port/api/healthz"
+            for ($i = 0; $i -lt 30; $i++) {
+                Start-Sleep -Seconds 2
+                try {
+                    $null = Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec 3
+                    Write-Host "  已在独立进程树中启动，健康检查通过：$healthUrl"
+                    return
+                } catch {
+                    # 还没起来，继续等
+                }
+            }
+            Write-Host "  计划任务已触发，但 60 秒内健康检查未通过；错误日志：$errLog"
+            return
+        }
+        Write-Warning '  计划任务 wb-services 不存在，只能就地启动 —— dsh 重启仍会带走服务。先运行 windows\services-task.ps1 register'
+    }
+
     $upstreamStart = Join-Path $root 'upstream\start-workbuddy2api.cmd'
     if (Test-Path $upstreamStart) {
         Write-Host "正在启动上游 workbuddy2api 服务..."
@@ -85,6 +201,8 @@ function Start-Manager {
         return
     }
     New-Item -ItemType Directory -Force (Join-Path $root 'data') | Out-Null
+    # 先把上一轮日志归档，再启动——否则 -RedirectStandardOutput 会把历史整段截掉
+    Backup-ManagerLogs
     # 中文 Windows 默认 GBK：不切 UTF-8 模式时，读 docker logs（UTF-8）的线程会抛
     # UnicodeDecodeError，任务记录页拿不到上游日志。子进程继承这里的变量。
     $env:PYTHONUTF8 = '1'
@@ -127,6 +245,20 @@ switch ($Action) {
             }
         } else {
             Write-Host 'WorkBuddy Manager 未运行'
+        }
+
+        # 日志位置 + 归档情况：出事后第一步就是看这里，所以状态里直接给出来
+        Write-Host "当前日志：$outLog"
+        if (Test-Path $logDir) {
+            $arch = @(Get-ChildItem $logDir -Filter 'manager.*.log' -File -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending)
+            if ($arch.Count -gt 0) {
+                Write-Host "历史日志：data\logs\ 共 $($arch.Count) 个，最近一个是 $($arch[0].Name)（$($arch[0].LastWriteTime)）"
+            } else {
+                Write-Host '历史日志：data\logs\ 为空（服务还没重启过，或归档尚未触发）'
+            }
+        } else {
+            Write-Host '历史日志：data\logs\ 尚未创建（下次重启服务时自动归档上一轮日志）'
         }
 
         $upstreamStatus = Join-Path $root 'upstream\status-workbuddy2api.cmd'
