@@ -54,9 +54,18 @@ switch ($Action) {
         $act = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument $arg -WorkingDirectory $root
 
         # Once + Repetition：给一个必须的起点，然后每 N 分钟重复，无限期。
+        #
+        # 坑（2026-11-20 踩到）：原来这里写的是 $trg.Repetition.Duration = 'P1D'，
+        # 本意是"重复一天先跑着"，实际含义是"从 StartBoundary 起只重复 1 天"。
+        # 2026-11-17 16:27:45 注册的看门狗因此在 2026-11-18 16:27:45 到期后彻底
+        # 不再触发（NextRunTime 变空、LastRunTime 卡在 11-18 16:26），面板随后几次
+        # 中断它一次都没参与。StopAtDurationEnd=$false 只保证"不掐死正在跑的实例"，
+        # 不保证"继续重复"。
+        # 正确做法：<Repetition> 里只留 Interval、不留 Duration——没有 Duration 才是
+        # 真正的无限重复。PowerShell 的 Repetition 对象设不了空值，所以注册完之后
+        # 把 XML 里的 <Duration> 元素整个删掉，再按 XML 重注册一次。
         $trg = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
             -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes)
-        $trg.Repetition.Duration = 'P1D'
         $trg.Repetition.StopAtDurationEnd = $false
 
         $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `
@@ -71,7 +80,17 @@ switch ($Action) {
             -Description ("每 {0} 分钟探测一次 http://127.0.0.1:7864/api/healthz；连续 {1} 次不通就 schtasks /run wb-services 恢复。动作经 wscript 隐藏启动，不闪黑框。" -f $IntervalMinutes, $FailureThreshold) `
             -Force | Out-Null
 
-        Write-Host "已注册计划任务 $TaskName（每 $IntervalMinutes 分钟一次，连续失败阈值 $FailureThreshold）"
+        # 干掉 <Duration>，把"重复 N 分钟 × 1 天"改成"重复 N 分钟，永不到期"。
+        # 这一步之后 NextRunTime 才会一直有值；不做这步，任务会在 1 天后静默停摆。
+        $xml = Export-ScheduledTask -TaskName $TaskName
+        if ($xml -match '<Duration>') {
+            $xml = [regex]::Replace($xml, '\s*<Duration>[^<]*</Duration>', '')
+            Register-ScheduledTask -TaskName $TaskName -Xml $xml -Force | Out-Null
+        } else {
+            Write-Warning "注册出来的 XML 里没有 <Duration>，请人工确认重复设置是否符合预期"
+        }
+
+        Write-Host "已注册计划任务 $TaskName（每 $IntervalMinutes 分钟一次，连续失败阈值 $FailureThreshold，重复无到期）"
 
         # 立刻实跑一次：验证动作能执行、且不产生可见窗口。
         Start-ScheduledTask -TaskName $TaskName
