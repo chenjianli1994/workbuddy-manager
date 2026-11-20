@@ -786,6 +786,12 @@ export default function AccountsPage() {
     okMsg: string,
     preferOkMsg = false,
   ) {
+    // 记下滚动位置：列表**总是先按「是否参与调度」分区再排序**（见
+    // lib/account-list.ts 的 selectAccounts），所以拨一次开关就会让该行跨区跳位、
+    // 连带几十个兄弟节点一起重排。Chromium 的滚动锚定在这种大面积重排下会失效，
+    // 把 scrollTop 直接清回 0 —— 用户看到的就是「点一下开关，页面弹回最上面」。
+    // 操作前记位置，重排提交后再还原（restoreScroll 见本文件末尾）。
+    const scrollY = window.scrollY;
     setBusyFile(file);
     try {
       const res = (await fn()) as {
@@ -828,6 +834,7 @@ export default function AccountsPage() {
       notify.err(errText(e));
     } finally {
       setBusyFile(null);
+      restoreScroll(scrollY);
     }
   }
 
@@ -2345,4 +2352,23 @@ function AccountsSkeleton() {
       </div>
     </section>
   );
+}
+
+/**
+ * 把页面滚回操作前的位置。
+ *
+ * 为什么要试三次：`reloadAll()` 之后的 setState 提交、布局、paint 分属不同时机，
+ * 一次 `scrollTo` 常常落在「DOM 还没换完」的那一帧上（此时 `window.scrollY`
+ * 根本没变，等于空操作），等真正重排发生时浏览器又把位置清回 0。立即试一次，
+ * 再用两层 rAF 覆盖「提交后 / 布局后 / paint 前」三个点 —— 代价只是两次空判断。
+ *
+ * 只在真的偏离时才动，避免与用户此刻的滚动操作打架。
+ */
+function restoreScroll(y: number) {
+  const back = () => {
+    if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y);
+  };
+  back();
+  requestAnimationFrame(back);
+  requestAnimationFrame(() => requestAnimationFrame(back));
 }
