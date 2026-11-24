@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -332,6 +333,35 @@ class RateLimitedModelsTest(unittest.TestCase):
         self.assertIn('modelLimitBadgeEta', seg, '徽章上没有「还有多久解禁」')
         self.assertIn('modelLimitReset', seg, '悬停里没说清哪个是官方解禁时间')
         self.assertIn('modelLimitRetry', seg, '悬停里没区分「本地重试」与「官方解禁」')
+
+    def test_badge_placeholder_is_filled_by_page(self) -> None:
+        """徽章模板里的占位符必须真的被 page.tsx 填上。
+
+        官方模板写的是「模型受限{extra}」——它原本只打算放「+N」。本部署把内容
+        换成了模型名清单：如果只改页面里的实参名（写成 `{models: ...}`）而没同步
+        模板，`t()` 找不到 `extra` 就会把 `{extra}` **原样**渲染出来，账号行变成
+        「模型受限 {extra} · 8.0 小时后解禁」，用户根本看不出是哪个模型受限
+        （2026-11-25 的现场）。两侧参数名对不上属静默失效，所以在这里锁住。
+        """
+        page = (_ROOT / 'web' / 'app' / '(main)' / 'accounts' / 'page.tsx').read_text(
+            encoding='utf-8')
+        called = re.search(r"t\('accounts\.modelLimitBadge',\s*\{([^}]*)\}", page)
+        self.assertIsNotNone(called, '账号页没有传参调用 accounts.modelLimitBadge')
+        passed = set(re.findall(r'(\w+)\s*:', called.group(1)))
+        self.assertTrue(passed, 'modelLimitBadge 一个占位符参数都没传')
+
+        locales = sorted((_ROOT / 'web' / 'lib' / 'i18n' / 'locales').glob('*.json'))
+        self.assertTrue(locales, '找不到语言包目录')
+        for path in locales:
+            template = re.search(
+                r'"modelLimitBadge"\s*:\s*"([^"]*)"',
+                path.read_text(encoding='utf-8'))
+            self.assertIsNotNone(template, f'{path.name} 缺少 modelLimitBadge')
+            need = set(re.findall(r'\{(\w+)\}', template.group(1)))
+            self.assertTrue(
+                need <= passed,
+                f'{path.name} 的模板需要 {sorted(need)}，页面只传了 {sorted(passed)}'
+                ' —— 名字对不上的占位符会被原样渲染到徽章上')
 
     def test_unblock_eta_says_relative_time(self) -> None:
         """解禁时间用**相对**说法（「1.7 小时后」），不用钟点。

@@ -1159,7 +1159,10 @@ export default function AccountsPage() {
         aria-haspopup="dialog"
         onClick={() => setModelLimitTarget(a)}
       >
-        {t('accounts.modelLimitBadge', {models: shown})}
+        {/* 占位符名必须和 locale 里的一致：官方模板写的是「模型受限{extra}」，
+            所以模型名要装进 {extra}（前面补一个空格），不能另起 {models} ——
+            参数名对不上时 t() 拿不到值，会把 "{extra}" 原样渲染到徽章上。 */}
+        {t('accounts.modelLimitBadge', {extra: ` ${shown}`})}
         {resetSecs.length > 0 && (
           <span className="ml-1 opacity-70">
             {t('accounts.modelLimitBadgeEta', {left: fmtRemain(Math.min(...resetSecs))})}
