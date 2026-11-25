@@ -58,6 +58,7 @@ import {
 } from '@/lib/account-status';
 import {
   groupCounts,
+  defaultDirectionFor,
   lastCalledOf,
   matchesQuery,
   paginate,
@@ -130,12 +131,16 @@ const groupOf = (a: Account) => availabilityGroup(availabilityOf(a));
 /**
  * 列表默认排序。
  *
- * 默认看「积分快到期的在前」：账号最常要处置的两件事是「令牌要过期」和「积分要作废」，
- * 而后者更急——令牌每天保活会自动续，积分到点直接没。默认档决定了一打开页面
- * 第一眼看到哪几个号，所以选它。抽成常量是为了让「初始值」与「清空筛选后回到哪一档」
- * 用同一个值，两处各写一份迟早会漂。
+ * 默认看「最近调用过的在前」：一打开页面先看到**正在扛流量的号**，以及那些
+ * 一整天没接过活的号——后者才是要排查的对象（掉线、积分耗尽、被限流都会先表现为
+ * 「不再被调用」）。「积分快到期的在前」仍在，只是不再占默认档：它回答的是
+ * 「该先花哪笔钱」，属于偶尔查一次的视角，不是每次进页面都要先看的。
+ *
+ * 抽成常量是为了让「初始值」与「清空筛选后回到哪一档」用同一个值，两处各写
+ * 一份迟早会漂。方向不写死在这里——它由 `defaultDirectionFor(DEFAULT_SORT)` 给出，
+ * 因为「最近调用」是降序语义（时间戳大的在前），跟默认键必须成对改。
  */
-const DEFAULT_SORT: SortKey = 'expiring';
+const DEFAULT_SORT: SortKey = 'recent';
 
 /**
  * 把 `dragged` 挪到 `target` 的前面或后面，返回新数组。
@@ -186,11 +191,11 @@ export default function AccountsPage() {
    */
   const [q, setQ] = useState('');
   const [statusGroup, setStatusGroup] = useState<GroupFilter>('all');
-  // 默认按「积分最快到期的在前」：先花掉马上要作废的钱。想回到后端原序，
-  // 下拉里切「默认顺序」即可。方向状态由官方引入（升/降序切换按钮），
-  // 默认值与各排序键的语义方向一致（`expiring` 升序 = 最快到期在前）。
+  // 默认按「最近调用过的在前」。方向不能写死：`recent` 是降序语义（时间戳大的
+  // 在前），固定成 `'asc'` 会把顺序整个反过来 —— 看起来像「排序没生效」。所以
+  // 初始值由排序键推导，与下拉里手动切换时走的是同一个函数。
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
-  const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
+  const [sortDirection, setSortDirection] = useState<SortDirection>(defaultDirectionFor(DEFAULT_SORT));
   /**
    * 自定义顺序（拖拽排序）：uid 数组，存在**服务端**（server/services/accountorder.py）。
    *
@@ -724,8 +729,8 @@ export default function AccountsPage() {
   function clearListFilters() {
     setQ('');
     setStatusGroup('all');
-      setSort(DEFAULT_SORT);
-      setSortDirection('asc');
+    setSort(DEFAULT_SORT);
+    setSortDirection(defaultDirectionFor(DEFAULT_SORT));
     setPage(1);
   }
 
@@ -1978,7 +1983,7 @@ export default function AccountsPage() {
             <div className="flex shrink-0 items-center gap-1.5">
               <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground" />
               <Select value={sort} onValueChange={(v) => {
-                setSort(v as SortKey); setSortDirection(v === 'added' || v === 'recent' ? 'desc' : 'asc'); setPage(1);
+                setSort(v as SortKey); setSortDirection(defaultDirectionFor(v as SortKey)); setPage(1);
               }}>
                 <SelectTrigger className="h-9 w-[150px] bg-background" aria-label={t('accounts.sortLabel')}><SelectValue /></SelectTrigger>
                 <SelectContent>

@@ -438,18 +438,36 @@ class LastCalledColumnTest(unittest.TestCase):
         self.assertIn('lastCalledOf', shared, '没有取「最近调用」时刻的公共函数')
 
     def test_recent_is_the_default_sort(self) -> None:
-        """默认就按「最近调用过的在前」。
+        """默认就按「最近调用过的在前」，而且方向跟着一起走。
 
         用户要的是**排列本身**如此，不是多一个要自己去点的选项：默认值退回
-        `'default'` 时下拉仍能用，但这个需求等于没做。
+        `'default'`（后端原序）或换成别的档位，这个需求等于没做。
+
+        这条测试原先只断言「用了 DEFAULT_SORT 这个常量」——常量本身被改成
+        `'expiring'` 它照样绿，于是默认档悄悄漂了一整轮（2026-11-25 现场）。
+        所以这里直接断言常量**是什么值**。
+
+        方向同理：`recent` 是降序语义（时间戳大的在前）。只改默认键、方向还写死
+        `'asc'`，列表会变成「最久没调用过的在前」——不报错，只是意思全反。
         """
         page = self._page()
+        self.assertIn("const DEFAULT_SORT: SortKey = 'recent';", page,
+                      '账号页默认排序不是「最近调用过的在前」')
         self.assertIn('useState<SortKey>(DEFAULT_SORT)', page,
-                      '账号页默认排序不是 recent —— 打开页面仍是后端原序')
+                      '账号页没把 DEFAULT_SORT 用作排序初始值')
+        self.assertIn('defaultDirectionFor(DEFAULT_SORT)', page,
+                      '默认方向没跟随默认排序键 —— 固定 asc 会把顺序反过来')
+
+        shared = (_ROOT / 'web' / 'lib' / 'account-list.ts').read_text(encoding='utf-8')
+        self.assertIn('export function defaultDirectionFor', shared,
+                      '默认方向推导没有导出，页面只能再抄一份规则（迟早漂）')
+
         # 清筛选也要落回同一个默认值，否则「重置」把用户丢回另一个顺序
         seg = page[page.index('function clearListFilters'):]
         seg = seg[:seg.index('\n  }')]
         self.assertIn('setSort(DEFAULT_SORT)', seg, '「重置」没有落回默认排序')
+        self.assertIn('defaultDirectionFor(DEFAULT_SORT)', seg,
+                      '「重置」把方向留在了上一次的值，没回到默认档的方向')
 
     def test_last_called_rendered_in_both_views(self) -> None:
         """桌面表格与手机卡片都要有（两处分别渲染，只加一处等于漏一半）。"""

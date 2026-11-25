@@ -149,12 +149,22 @@ function sortValueOf(
 }
 
 /**
- * 排序方向。默认方向按语义定：「最近调用」「最新添加」看降序（大的时间戳在前），
- * 其余看升序。显式传了 `direction` 就以调用方为准。
+ * 排序键的**语义默认方向**：「最近调用」「最新添加」看降序（大的时间戳在前），
+ * 其余看升序。
+ *
+ * 导出是因为页面要跟它对齐：默认排序键和它的默认方向**必须一起换**。只把
+ * 默认键改成 `'recent'`、方向还停在 `'asc'`，列表会变成「最久没调用过的在前」——
+ * 字面意思整个反过来，而这不报错、只是看起来"没生效"。
+ */
+export function defaultDirectionFor(sort: SortKey): SortDirection {
+  return sort === 'added' || sort === 'recent' ? 'desc' : 'asc';
+}
+
+/**
+ * 排序方向。显式传了 `direction` 就以调用方为准，否则按排序键的语义取默认。
  */
 function directionOf(query: ListQuery): SortDirection {
-  if (query.direction) return query.direction;
-  return query.sort === 'added' || query.sort === 'recent' ? 'desc' : 'asc';
+  return query.direction ?? defaultDirectionFor(query.sort);
 }
 
 /**
