@@ -944,9 +944,9 @@ def set_account_cooling_state(
         'soft_streak': 0,
         'session_dead_fails': 0,
         'consecutive_fails': 0,
-        'credits_due_1d': 0,
-        'credits_due_3d': 0,
-        'credits_due_7d': 0,
+        # 到期批次：上游按批次存到期时刻（[{"amount":N,"end":"..."}]），
+        # 档位（1/3/7 天）由它在选号时现算，面板不参与判定。
+        'due_batches': [],
     })
     before = {
         'until': account.get('until'),
