@@ -944,7 +944,9 @@ def set_account_cooling_state(
         'soft_streak': 0,
         'session_dead_fails': 0,
         'consecutive_fails': 0,
-        'credits_expiring': 0,
+        'credits_due_1d': 0,
+        'credits_due_3d': 0,
+        'credits_due_7d': 0,
     })
     before = {
         'until': account.get('until'),
