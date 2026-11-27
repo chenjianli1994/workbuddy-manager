@@ -659,7 +659,8 @@
     "colScheduling": "스케줄 참여",
     "schedulingOffTitle": "스케줄 참여 중지: 새 대화에 선택되지 않습니다. 출석 체크·토큰 유지·여행 작업은 그대로 실행됩니다. 켜면 재개",
     "todayGain": "오늘 +{n}",
-    "verifyDoneDetail": "전체 {total}개: 정상 {ok}, 세션 만료 {invalid}, 판정 불가 {unknown}."
+    "verifyDoneDetail": "전체 {total}개: 정상 {ok}, 세션 만료 {invalid}, 판정 불가 {unknown}.",
+    "verifyAutoDisabled": "{disabled}개를 자동으로 비활성화했습니다(스케줄링 중지, 체크인과 연결 유지는 계속)."
   },
   "whatsNew": {
     "title": "이번 업데이트: v{version}",

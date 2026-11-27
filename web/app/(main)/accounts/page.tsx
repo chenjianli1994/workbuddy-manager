@@ -433,12 +433,17 @@ export default function AccountsPage() {
         .map((x) => x.nickname || x.uid)
         .slice(0, 6)
         .join(t('common.listSeparator'));
+      // 掉线的号已被自动停用（上游 manual_disabled）——这条必须说出来，
+      // 否则运维会以为是号自己消失的，或者又去手动点一遍停用开关。
+      const autoOff = r.disabled > 0
+        ? ' ' + t('accounts.verifyAutoDisabled', {disabled: r.disabled})
+        : '';
       if (r.invalid > 0) {
         notify.warn(
           t('accounts.verifyDoneInvalid', {invalid: r.invalid}),
           t('accounts.verifyDoneDetail', {
             total: r.total, ok: r.ok, invalid: r.invalid, unknown: r.unknown,
-          }) + (names ? ' ' + t('accounts.verifyInvalidNames', {names}) : ''),
+          }) + (names ? ' ' + t('accounts.verifyInvalidNames', {names}) : '') + autoOff,
         );
       } else if (r.unknown > 0) {
         // 「没测准」必须与「正常」分开说：把超时说成掉线，用户会去重新扫码。
@@ -446,14 +451,14 @@ export default function AccountsPage() {
           t('accounts.verifyDone'),
           t('accounts.verifyDoneDetail', {
             total: r.total, ok: r.ok, invalid: r.invalid, unknown: r.unknown,
-          }),
+          }) + autoOff,
         );
       } else {
         notify.ok(
           t('accounts.verifyAllGood'),
           t('accounts.verifyDoneDetail', {
             total: r.total, ok: r.ok, invalid: r.invalid, unknown: r.unknown,
-          }),
+          }) + autoOff,
         );
       }
       await reloadAll();

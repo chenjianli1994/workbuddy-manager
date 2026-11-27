@@ -686,7 +686,8 @@
     "colScheduling": "Scheduling",
     "schedulingOffTitle": "Not scheduled: never picked for new conversations; check-in, token keep-alive and travel keep running. Turn on to resume",
     "todayGain": "+{n} today",
-    "verifyDoneDetail": "Out of {total}: valid {ok}, signed out {invalid}, inconclusive {unknown}."
+    "verifyDoneDetail": "Out of {total}: valid {ok}, signed out {invalid}, inconclusive {unknown}.",
+    "verifyAutoDisabled": "{disabled} disabled automatically (scheduling switch off; check-in and keepalive still run)."
   },
   "whatsNew": {
     "title": "What's new in v{version}",

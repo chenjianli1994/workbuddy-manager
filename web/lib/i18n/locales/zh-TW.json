@@ -659,7 +659,8 @@
     "colScheduling": "參與調度",
     "schedulingOffTitle": "已停止參與調度：不會被選中處理新對話；簽到、Token 保活與旅行等任務照常執行。打開即恢復接活",
     "todayGain": "今日 +{n}",
-    "verifyDoneDetail": "共 {total} 個：正常 {ok}，離線 {invalid}，沒測準 {unknown}。"
+    "verifyDoneDetail": "共 {total} 個：正常 {ok}，離線 {invalid}，沒測準 {unknown}。",
+    "verifyAutoDisabled": "已自動停用 {disabled} 個（調度開關已關，簽到與保活照常）。"
   },
   "whatsNew": {
     "title": "本次更新：v{version}",

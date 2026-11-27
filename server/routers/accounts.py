@@ -2181,20 +2181,27 @@ def upstream_logs(limit: int = 200, user: dict = Depends(security.current_user))
 @router.post('/accounts/{filename}/test')
 async def account_test(filename: str, upstream_id: int | None = Query(None),
                        user: dict = Depends(security.require_admin)) -> dict:
-    base_dir = _require_dir(_group(upstream_id))
+    group = _group(upstream_id)
+    base_dir = _require_dir(group)
     raw = _load(filename, base_dir)
     # 探测需要 uid / enterpriseId / domain 以复刻上游请求头，
     # device_token 用于 X-Device-Token（上游 chat 域同样注入）。
     # 入参口径与「校验凭证」批量端点共用 `credcheck.probe_payload`：两处各拼一份，
     # 「测试」说通了而「校验凭证」说掉线只是时间问题。
-    ok, message = await tencent.probe_account(credcheck.probe_payload(raw, base_dir))
-    # 顺手落库：手动测一次就等于替这个号做了一次体检，界面上的「已掉线」据此更新。
-    # 只记**确定**的结果 —— 超时/代理故障不算掉线（见 credcheck 模块注释）。
-    status = credcheck.classify(ok, message)
-    uid = str((raw.get('account') or {}).get('uid') or '')
-    if uid and status != 'unknown':
-        db.set_account_credential(uid, status == 'ok', '' if ok else str(message)[:300])
-    return {'ok': ok, 'message': message, 'credential': status}
+    # 走 `credcheck.verify` 而不是直接调 `tencent.probe_account`：体检结论必须落库、
+    # 且掉线时同样把调度开关关掉 —— 手动测一次和跑一轮体检，后果应该是同一个。
+    results = await credcheck.verify(
+        [{'file': filename, 'raw': raw, 'dir': base_dir,
+          'base_url': str(group.get('base_url') or '') or None}])
+    r = results[0]
+    return {
+        'ok': r['status'] == 'ok',
+        'message': r['message'],
+        'credential': r['status'],
+        # 掉线时上游已被停用：前端据此提示「已自动停用」，运维不用再去点一次开关
+        'disabled': bool(r.get('disabled')),
+        'disable_detail': r.get('disable_detail', ''),
+    }
 
 
 @router.post('/accounts/verify-credentials')
@@ -2206,11 +2213,15 @@ async def verify_credentials(upstream_id: int | None = Query(None),
     「发过请求之后的结果」，而手动停用 / 刚导入的账号一次请求都不会发，它们即使
     已被吊销，上游也显示零错误。面板这边只有直接探测才能看见。
 
+    探测到 `invalid`（腾讯**明确**拒绝）会顺手把该号在上游的 `manual_disabled`
+    置位 —— 只记录不动作的话，上游选号不认识这条结论，每次请求还要先撞一次死号。
+
     返回逐项统计：`ok` 正常、`invalid` 确认掉线（凭证被拒）、`unknown` 没测准
-    （超时/代理故障，**不会**被记成掉线）。
+    （超时/代理故障，**不会**被记成掉线），`disabled` 其中成功关掉调度的数量。
     """
     group = _group(upstream_id)
     base_dir = _require_dir(group)
+    base_url = str(group.get('base_url') or '') or None
     entries = []
     for a in wb2api.list_auth_accounts(base_dir):
         name = str(a.get('file') or '')
@@ -2220,7 +2231,7 @@ async def verify_credentials(upstream_id: int | None = Query(None),
             raw = _load(name, base_dir)
         except HTTPException:
             continue  # 读不出来的文件交给列表去报「文件有问题」，这里只做体检
-        entries.append({'file': name, 'raw': raw, 'dir': base_dir})
+        entries.append({'file': name, 'raw': raw, 'dir': base_dir, 'base_url': base_url})
     results = await credcheck.verify(entries)
     return credcheck.summarize(results)
 

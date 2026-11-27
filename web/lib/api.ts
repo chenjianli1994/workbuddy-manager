@@ -261,6 +261,10 @@ export const accountApi = {
    * 为什么需要单独跑一次：上游的 `err_total` 只反映「**发过请求之后**」的结果，
    * 而被手动停用、或刚导入还没被选中的账号一次请求都不会发。它们即使已被腾讯
    * 吊销，上游那边也是零错误、看着完全正常（实测本机就有 4 个这样的号）。
+   *
+   * 确认掉线（`invalid`）的号会被**自动停用**（上游 `manual_disabled`）：上游选号
+   * 不认识面板的体检结论，不关掉的话每次请求仍会先撞一次死号。`disabled` 是成功
+   * 关掉的数量，`disable_detail` 是关不掉时的原因（多半是上游没开 admin 接口）。
    */
   verifyCredentials: (upstreamId?: number | null) =>
     post<{
@@ -268,7 +272,11 @@ export const accountApi = {
       ok: number;
       invalid: number;
       unknown: number;
-      invalid_accounts: Array<{file: string; uid: string; nickname: string; message: string}>;
+      disabled: number;
+      invalid_accounts: Array<{
+        file: string; uid: string; nickname: string; message: string;
+        disabled?: boolean; disable_detail?: string;
+      }>;
       unknown_accounts: Array<{file: string; uid: string; nickname: string; message: string}>;
     }>('/api/accounts/verify-credentials' + groupQs(upstreamId), {}),
 

@@ -659,7 +659,8 @@
     "colScheduling": "スケジュール参加",
     "schedulingOffTitle": "スケジュール参加を停止中：新しい会話には選ばれません。チェックイン・トークン保活・旅行などのタスクは通常どおり実行されます。オンで再開",
     "todayGain": "本日 +{n}",
-    "verifyDoneDetail": "全 {total} 件：有効 {ok}、セッション切れ {invalid}、判定不能 {unknown}。"
+    "verifyDoneDetail": "全 {total} 件：有効 {ok}、セッション切れ {invalid}、判定不能 {unknown}。",
+    "verifyAutoDisabled": "{disabled} 件を自動で無効化しました（スケジューリングを停止、チェックインとキープアライブは継続）。"
   },
   "whatsNew": {
     "title": "今回の更新：v{version}",

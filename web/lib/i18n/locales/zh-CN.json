@@ -659,7 +659,8 @@
     "colScheduling": "参与调度",
     "schedulingOffTitle": "已停止参与调度：不会被选中处理新对话；签到、令牌保活与旅行等任务照常执行。打开即恢复接活",
     "todayGain": "今日 +{n}",
-    "verifyDoneDetail": "共 {total} 个：正常 {ok}，掉线 {invalid}，没测准 {unknown}。"
+    "verifyDoneDetail": "共 {total} 个：正常 {ok}，掉线 {invalid}，没测准 {unknown}。",
+    "verifyAutoDisabled": "已自动停用 {disabled} 个（调度开关已关，签到与保活照常）。"
   },
   "whatsNew": {
     "title": "本次更新：v{version}",

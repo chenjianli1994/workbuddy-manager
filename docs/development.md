@@ -37,14 +37,40 @@ npm run dev                          # http://localhost:3000
 
 #### 运行测试
 
+> **本机约定：日常不跑全量，只测这次改动相关的功能。**
+>
+> 这套用例里不少会起本地端口、等超时，全量一轮要好几分钟到十几分钟 —— 反馈太慢，
+> 而且真被改坏的几乎总是当次动过的那几个模块。全量留给发版前和 CI。
+>
+> 做法：先想清楚「这次改了哪些行为」，按下表挑文件跑，再加上它的直接依赖。
+
 ```bash
-# 配置读写的回归测试：时刻数组 / 时长字符串 / 部分提交不覆盖同段其他键
+# 日常：按文件挑，-p 支持通配
+python -m unittest discover -s server/tests -p 'test_credcheck*.py' -t . -v
+
+# 全量：发版前 / CI 才跑
 python -m unittest discover -s server/tests -t . -v
 ```
 
+| 改了哪里 | 要跑哪些 |
+|---|---|
+| 账号体检 / 自动停用（`services/credcheck.py`） | `test_credcheck*.py`、`test_account_disable.py`、`test_manual_disabled.py` |
+| 账号状态、风控、启停（`services/wb2api.py`、账号页） | `test_account_*.py`、`test_risk*.py` |
+| 配置读写（`routers/settings.py`、上游 `config.json`） | `test_settings*.py`、`test_config*.py` |
+| 密钥与网关（`keysvc.py`、`routers/gateway.py`） | `test_keys*.py`、`test_gateway*.py`、`test_models*.py` |
+| 前端文案 / 界面 | 至少跑一遍 `npm run build:export`；改了语言包还要确认五个 JSON 都能解析 |
+
 > 测试用临时目录模拟上游 `config.json`，不触碰真实配置，可安全反复运行。
-> 这一组测试专门守住两个曾经写坏配置的坑：把整点数组当成数字间隔、
+> 其中配置那一组专门守住两个曾经写坏配置的坑：把整点数组当成数字间隔、
 > 把时长字符串当成秒数。
+
+> **写临时脚本调 `server.services.*` 时，记得自己加载 `.env`。**
+> `server/config.py` 里的 `UPSTREAM_CONFIG`、`upstream_api_key()` 等都是**导入时求值**的常量，
+> 不走 `.env` 就会退回 Linux 默认路径 `/opt/workbuddy2api/config.json` —— Windows 上不存在，
+> 而 `upstream_api_key()` 的 `except` 会把 `FileNotFoundError` 吞成空串，于是调上游管理接口
+> 不带鉴权头，全部返回 401，看起来像「账号集体失效」。
+> 面板服务自己带 `--env-file .env` 不受影响，只有进程外的脚本要手动
+> `from dotenv import load_dotenv; load_dotenv('.env')`，且必须在 `import server` 之前。
 
 # 架构
 
