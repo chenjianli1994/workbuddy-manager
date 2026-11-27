@@ -11,8 +11,8 @@
 ## 为什么这属于本端的问题
 
 那一栏在界面上是「自定义提示词文件」，也写了「填路径」的提醒，但**保存时不校验**：
-错的值会被原样写进上游 config.json，然后上游起不来。这与 `pool.cost_explore_interval`
-（上游对它是 `time.ParseDuration` 失败即启动报错）是同一类，那次已经补过一条校验，
+错的值会被原样写进上游 config.json，然后上游起不来。这与 `pool.expiring_soon`
+（上游对它也是 `time.ParseDuration` 失败即启动报错）是同一类，
 这次把这一类一次找齐。
 
 ## 上游启动会报错的配置项（逐个核对过）
@@ -24,7 +24,6 @@
 | `pool.degrade_cooldown` / `_max` | 时长 | 同上 ✓ |
 | `session_sticky.ttl` / `gc_interval` | 时长 | 已有显式规则 ✓ |
 | `pool.expiring_soon` | 时长 | 已有显式规则 ✓ |
-| `pool.cost_explore_interval` | 时长 | 已有显式规则 ✓ |
 | `admin.enabled` + 空 api_key | 组合 | 已有规则 ✓ |
 | **`prompt.mode`** | 枚举 | **本次补** |
 | **`prompt.file`** | 路径 | **本次补**（issue #62 本体） |
@@ -140,7 +139,6 @@ class NoFailFastFieldLeftUncheckedTest(unittest.TestCase):
             ('session_sticky', {'ttl': 'forever'}),
             ('session_sticky', {'gc_interval': '5'}),
             ('pool', {'expiring_soon': '一周'}),
-            ('pool', {'cost_explore_interval': '半小时'}),
         ]
         for section, incoming in cases:
             with self.subTest(section=section, incoming=incoming):
@@ -153,7 +151,6 @@ class NoFailFastFieldLeftUncheckedTest(unittest.TestCase):
             ('pool', {'breaker_cooldown': '10m', 'degrade_cooldown_max': '24h'}),
             ('session_sticky', {'ttl': '30m', 'gc_interval': '5m'}),
             ('pool', {'expiring_soon': '168h'}),
-            ('pool', {'cost_explore_interval': '30m'}),
         ]
         for section, incoming in cases:
             with self.subTest(section=section, incoming=incoming):

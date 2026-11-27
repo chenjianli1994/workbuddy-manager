@@ -1902,22 +1902,6 @@ def _sanitize_section(section: str, incoming: dict) -> dict:
                     '粘进来了。正文请先写进一个文件，再填它的路径'
                 )
             out[key] = val.strip()
-        elif section == 'pool' and key == 'cost_explore_interval':
-            # 成本档位条件探索的周期（上游 2026-09-17 新增，默认 "30m"）。
-            #
-            # 必须在这里拦：上游对它是 `time.ParseDuration` 失败即**启动报错**
-            # （cmd/server/config.go:383 的 fail fast）。而它既不匹配上面那条按
-            # `_cooldown`/`_rate` 后缀的规则，也不在下面两张区间表里 —— 不补这条
-            # 就等于「填错也保存成功，然后上游起不来」，正是本节注释里点名的
-            # 最坏形态。可达路径是 `POST /api/settings/upstream` 直接透传 body，
-            # 不经过前端表单。
-            #
-            # **"0" 是合法值**（关停该特性，与上游 `CostExploreIntervalDur = 0` 一致），
-            # 所以不能要求必须匹配时长格式。
-            val = str(raw or '').strip()
-            if val and val != '0' and not _DURATION_RE.match(val):
-                raise ValueError('cost_explore_interval 时长格式有误，应为 30m / 1h；0 = 关停')
-            out[key] = val
         elif section == 'pool' and key == 'expiring_soon':
             # 快过期积分窗口（上游 2026-09-14 新增）：选号时优先消耗窗口内到期的
             # 积分。语义与普通时长不同——**空串或 "0" 表示禁用分桶**，不是非法值，
@@ -1933,8 +1917,8 @@ def _sanitize_section(section: str, incoming: dict) -> dict:
             # 三条语义都必须和后端一致，否则就是「保存成功、然后上游起不来」：
             #   · 空串合法（= 不启用），所以不能要求必须匹配时长格式；
             #   · **"0" 非法** —— Go 的 ParseDuration 认 "0"，补丁里再判 d <= 0 报错。
-            #     这一点与 expiring_soon / cost_explore_interval 相反（那两个 0 = 关闭），
-            #     所以不能复用它们的那条分支；
+            #     这一点与 expiring_soon 相反（那个 0 = 关闭），
+            #     所以不能复用它的那条分支；
             #   · 其余必须匹配 s/m/h（Go 不认 d）。
             val = str(raw or '').strip()
             if val:

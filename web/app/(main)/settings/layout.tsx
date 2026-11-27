@@ -466,17 +466,6 @@ const POOL_FIELDS: Field[] = [
     offWhenZero: true,
     def: '168h',
   },
-  {
-    key: 'cost_explore_interval',
-    kind: 'duration',
-    label: '成本档位探索周期',
-    // 语义偏「调优」而非「必需」，如实说清代价：探索期间会改走成本更低的档位，
-    // 因此可能与平时选到的账号不同。默认 30m 相当于每模型每天最多 48 次。
-    desc: '上游的选号优化：长时间只用高成本档位时，每隔这么久会改走一次低成本档位探测，'
-      + '成功就留在低档（省钱）。留空 = 用上游默认 30m，填 0 = 关闭该优化',
-    offWhenZero: true,
-    def: '30m',
-  },
 ];
 
 const FEATURES_FIELDS: Field[] = [
