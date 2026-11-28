@@ -197,6 +197,9 @@ class PostParamLocationAuditTest(unittest.TestCase):
         '/api/accounts/upload': {'upstream_id', 'overwrite'},
         # 批量探测全部线路：`?upstream_id=` 用来把探测范围限定在某个账号分组
         # （服务端拿它定位 auths 目录），前端目前不带、走默认分组。
+        # 吞吐降权（PR #496）：与其它账号写端点同形，分组按 `?upstream_id=` 传；
+        # dry_run / window 走 JSON body（前端不在这里，但形状与 accountApi 一致）。
+        '/api/accounts/speed-health/apply': {'upstream_id'},
         '/api/restart': {'upstream_id'},
     }
 

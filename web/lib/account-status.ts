@@ -43,6 +43,8 @@ export type AvailabilityTier =
   | 'banned'
   /** 登录凭证失效：本地令牌已过期，或上游因 12153 连续失效把账号判成 session dead */
   | 'offline'
+  /** 登录态被上游作废（billing 连续 401）：积分快照不可信，需要重新登录 */
+  | 'needsRelogin'
   /** 上游对刷新令牌限流（429）后暂停这个号：5 分钟~6 小时自动恢复，可带「需人工复核」 */
   | 'riskPaused'
   /** 令牌已过期待重新扫码（官方单独一档；本机仍归 offline，保留类型供统计口径复用） */
@@ -214,6 +216,7 @@ export function availabilityGroup(tier: AvailabilityTier): AvailabilityGroup {
     case 'expired':
     case 'neverSucceeded':
     case 'notLoaded':
+    case 'needsRelogin':
     case 'unknown':
       return 'attention';
   }
@@ -244,6 +247,9 @@ export function availabilityOf(a: Account): AvailabilityTier {
   // 若不先判就会落到 notLoaded，显示成「未加载 / 账号文件可能有问题」——
   // 而它其实是用户自己刚点的「停用」，看着像故障（实测会在界面上造成这种误导）。
   if (a.disabled_by_panel) return 'disabledByPanel';
+  // 登录态被上游作废：这是**能直接修**的故障（重新扫码），比「上游手动停用」
+  // 更该优先提示。积分快照也不可信，后端已经把它置空并写了 invalid_reason。
+  if (a.needs_relogin === true) return 'needsRelogin';
   // 体检确认「腾讯不认这张凭证」要排在最前面：这个号当下**确实用不了**，而它
   // 往往同时还挂着你自己的「停用」开关 —— 先判停用就会显示「已停用」，用户以为
   // 打开开关就能用，实际每次请求都 401（实测本机 4 个号就是这种形态）。
@@ -299,11 +305,16 @@ export function isAccountBanned(a?: Account): boolean {
 }
 
 export function needsRelogin(a: Account): boolean {
+  // 两种来源：① 上游已判定禁用且不是封禁（历史口径）；
+  // ② 后端新加的 billing 连续 401 标记（issue #490）。
   // 本机把「12153 掉线 / 凭证过期」单独分成 offline 档，官方是并进 disabled 档。
-  // 这一层要把两档都算进来：offline 一律靠重登能救；disabled 档里除「封禁」以外
-  // 也都能靠重登救回（封禁重登也没用，只能换号）。
+  // 这一层要把三档都算进来：needsRelogin / offline 一律靠重登能救；disabled 档里
+  // 除「封禁」以外也都能靠重登救回（封禁重登也没用，只能换号）。
   const tier = availabilityOf(a);
-  return tier === 'offline' || (tier === 'disabled' && !isAccountBanned(a));
+  return a.needs_relogin === true
+    || tier === 'needsRelogin'
+    || tier === 'offline'
+    || (tier === 'disabled' && !isAccountBanned(a));
 }
 
 export function disabledReasonText(a: Account): string {
@@ -352,6 +363,8 @@ export function availabilityLabelKey(tier: AvailabilityTier, a?: Account): strin
       return 'accounts.badgeDisabledByPanel';
     case 'manualDisabled':
       return 'accounts.badgeManualDisabled';
+    case 'needsRelogin':
+      return 'accounts.badgeNeedsRelogin';
     case 'riskPaused':
       return a?.refresh_risk?.needs_review ? 'risk.review' : 'risk.paused';
     case 'expired':
@@ -387,6 +400,8 @@ export function availabilityTitleKey(tier: AvailabilityTier, a?: Account): strin
       return 'accounts.badgeDisabledByPanelTitle';
     case 'manualDisabled':
       return 'accounts.badgeManualDisabledTitle';
+    case 'needsRelogin':
+      return 'accounts.badgeNeedsReloginTitle';
     case 'riskPaused':
       return 'risk.recovery';
     // 系统自动禁用（12153 连败 / 11140 被封）必须给出**下一步**：只说「已禁用」
@@ -432,6 +447,7 @@ export function availabilityClass(tier: AvailabilityTier): string {
       return 'text-amber-600 dark:text-amber-400';
     case 'neverSucceeded':
     case 'notLoaded':
+    case 'needsRelogin':
       return 'text-rose-600 dark:text-rose-400';
     case 'online':
       return 'text-emerald-600 dark:text-emerald-400';
