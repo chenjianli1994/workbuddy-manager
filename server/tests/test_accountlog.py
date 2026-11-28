@@ -641,3 +641,38 @@ class ListAccountsCallsTodayTest(unittest.TestCase):
         row = self._list()['accounts'][0]
         self.assertIsNone(row['last_called'])
         self.assertEqual(row['calls_today'], 0)
+class UnmaskAccountTest(unittest.TestCase):
+    """打码昵称按 uid8 换成完整号码。
+
+    上游日志里打的是**腾讯返回的昵称**，而「没设过昵称」的号拿到的就是打码
+    手机号（`150****9915`）。不还原的话，日志页与统计页显示的名字跟账号页
+    对不上 —— 同一批号在两个页面是两种名字，排查时会以为是两个账号。
+    """
+
+    def test_masked_phone_is_unmasked(self) -> None:
+        from server.services import accountlog
+        with mock.patch.object(accountlog, '_phone_map',
+                               return_value={'71fe70be': '15057369915'}):
+            self.assertEqual(accountlog._normalize_account('150****9915(71fe70be)'),
+                             '15057369915(71fe70be)')
+
+    def test_custom_nickname_untouched(self) -> None:
+        """自己设了昵称的号没有 `****`，一个字符都不该动。"""
+        from server.services import accountlog
+        with mock.patch.object(accountlog, '_phone_map',
+                               return_value={'87075f93': '13800000000'}):
+            self.assertEqual(accountlog._normalize_account('岁月静好(87075f93)'),
+                             '岁月静好(87075f93)')
+
+    def test_no_mapping_keeps_masked(self) -> None:
+        """查不到映射时保留打码值 —— 打码总比空着强（留空会让整行失去账号）。"""
+        from server.services import accountlog
+        with mock.patch.object(accountlog, '_phone_map', return_value={}):
+            self.assertEqual(accountlog._normalize_account('150****9915(71fe70be)'),
+                             '150****9915(71fe70be)')
+
+    def test_uid_prefix_still_stripped(self) -> None:
+        """`uid=<uid8>` 形态的容错不受影响。"""
+        from server.services import accountlog
+        with mock.patch.object(accountlog, '_phone_map', return_value={}):
+            self.assertEqual(accountlog._normalize_account('uid=71fe70be'), '71fe70be')

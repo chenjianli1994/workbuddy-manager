@@ -90,6 +90,36 @@ def jwt_claims(access_token: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def phone_from_token(access_token: str) -> str:
+    """从令牌载荷里取回**完整手机号**（`preferred_username`），取不到返回空串。
+
+    为什么需要它：腾讯对「没设过昵称」的账号，返回的 nickname 是**打码手机号**
+    （`150****9915`），而登录凭证文件里存的就是这个打码值 —— 于是面板一路显示
+    打码，用户没法从界面上认出这是哪个号。完整号码只存在于 JWT 载荷的
+    `preferred_username` 里，本地 base64 解一下就有，不用发请求。
+
+    只认 11 位大陆手机号：国际版账号的 `preferred_username` 是邮箱
+    （`xxx@gmail.com`），自定义昵称的号也可能是别的形态 —— 一律返回空串，
+    让调用方保持原值。绝不能把邮箱或任意字符串当手机号顶上去。
+    """
+    name = str(jwt_claims(access_token).get('preferred_username') or '').strip()
+    return name if re.fullmatch(r'1[3-9]\d{9}', name) else ''
+
+
+def display_nickname(nickname: str, access_token: str) -> str:
+    """界面要展示的账号名：打码手机号还原成完整号码，其余原样返回。
+
+    只处理「昵称本身是打码手机号」这一种情况（含 `****`）。用户自己设的昵称
+    （「岁月静好」）、完整手机号、邮箱都不动 —— 那些本来就没有打码。
+    """
+    nick = str(nickname or '').strip() or '未命名'
+    if '****' in nick:
+        phone = phone_from_token(access_token)
+        if phone:
+            return phone
+    return nick
+
+
 def set_account_proxy(filename: str, proxy: str, auth_dir: Path | None = None) -> dict:
     """只更新线路，保留凭据及其他字段；写入复用账号文件的原子替换。"""
     from .tencent import _atomic_write_json
@@ -273,7 +303,10 @@ def list_auth_accounts(auth_dir: Path | None = None) -> list[dict]:
                 # 旧的 proxy_pool（一个账号挂多条线路）已废弃，不再透传。
                 'proxy_session': str(raw.get('proxy_session') or ''),
                 'uid': str(acct.get('uid', '')),
-                'nickname': acct.get('nickname') or '未命名',
+                # 昵称：腾讯对「没设过昵称」的号返回打码手机号（`150****9915`），
+                # 完整号码只在令牌载荷里，这里还原回来（见 display_nickname）。
+                # 文件里存的仍是打码值，不动上游凭证 —— 只改面板显示。
+                'nickname': display_nickname(acct.get('nickname'), token),
                 'enterprise_id': acct.get('enterpriseId', '') or '',
                 'expires_at': exp,
                 # expiresAt=0 is an unknown expiry, not an already expired token.
@@ -747,6 +780,33 @@ async def account_disabled(uid: str, *, base_url: str | None = None,
     for a in st.get('accounts') or []:
         if str(a.get('uid') or '') == uid:
             return bool(a.get('disabled'))
+    return None
+
+
+async def account_flags(uid: str, *, base_url: str | None = None,
+                        api_key: str | None = None) -> dict | None:
+    """从 `/status` 读某账号的**两位状态**与手动停用原因。
+
+    返回 `{disabled, manual_disabled, manual_reason}`；读不到返回 None。
+
+    比 `account_disabled` 多给两项，是为了区分「停用是谁做的」：面板体检自动
+    停的号，`manual_reason` 是固定的那句；运维手动摘的号，写的是他自己的理由。
+    重登后要不要放回调度，全靠这个分叉（见 `accounts._release_auto_disable`）。
+    """
+    uid = str(uid or '').strip()
+    if not uid:
+        return None
+    try:
+        st = await get_status(base_url=base_url, api_key=api_key)
+    except Exception:  # noqa: BLE001
+        return None
+    for a in st.get('accounts') or []:
+        if str(a.get('uid') or '') == uid:
+            return {
+                'disabled': bool(a.get('disabled')),
+                'manual_disabled': bool(a.get('manual_disabled')),
+                'manual_reason': str(a.get('manual_reason') or ''),
+            }
     return None
 
 

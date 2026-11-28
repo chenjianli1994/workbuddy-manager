@@ -132,6 +132,56 @@ def _parse_docker_ts(raw: str) -> int | None:
         return None
 
 
+_ACCT_UID8_TAIL = re.compile(r'\(([0-9a-f]{8})\)\s*$')
+
+# uid8 → 完整手机号，60 秒缓存。
+#
+# 为什么要这张表：上游日志里打的是**腾讯返回的昵称**，而「没设过昵称」的号拿到
+# 的就是打码手机号（`150****9915`）。完整号码只存在于 auths 目录的令牌载荷里
+# （`preferred_username`，见 wb2api.display_nickname）。不还原的话，日志页与
+# 统计页的账号列永远是打码值，跟账号页对不上 —— 同一批号在两个页面显示两种名字。
+_PHONE_MAP_TTL = 60.0
+
+_phone_by_uid8: dict[str, str] = {}
+_phone_loaded = False
+_phone_at = 0.0
+
+
+def _phone_map() -> dict[str, str]:
+    """uid8 → 完整手机号。读不到 auths 目录时返回空表，调用方保持原值。"""
+    global _phone_by_uid8, _phone_loaded, _phone_at
+    now = time.time()
+    if _phone_loaded and now - _phone_at < _PHONE_MAP_TTL:
+        return _phone_by_uid8
+
+    dirs: list[Path] = [config.AUTH_DIR]
+    try:
+        for item in upstreamsvc.list_upstreams(include_default=False):
+            raw = str(item.get('auth_dir') or '').strip()
+            if raw:
+                dirs.append(Path(raw))
+    except Exception:  # noqa: BLE001 —— 枚举分组失败不该拖垮账号回填
+        pass
+
+    found: dict[str, str] = {}
+    for base in dirs:
+        try:
+            accounts = wb2api.list_auth_accounts(base)
+        except Exception:  # noqa: BLE001
+            continue
+        for acct in accounts:
+            uid8 = str(acct.get('uid') or '')[:8]
+            nick = str(acct.get('nickname') or '').strip()
+            # 只收「已经还原成完整号码」的：仍是打码值的记了也没用
+            if uid8 and nick and '****' not in nick:
+                found[uid8] = nick
+
+    _phone_by_uid8 = found
+    _phone_loaded = True
+    _phone_at = now
+    return found
+
+
 def _normalize_account(raw: str) -> str:
     """把账号标签归一成「可以直接拿去比对」的字符串。
 
@@ -140,10 +190,20 @@ def _normalize_account(raw: str) -> str:
     `uid=<uid8>` 这种形态**不是**当前上游聊天行的写法（`uid=` 只出现在它的错误串
     里），但实测有构建/日志路径会这么打，所以顺手容错：见到前缀就剥掉。
     两者最后都交给数据库按 64 字符清洗。
+
+    最后一件事：昵称若是**打码手机号**（`150****9915(71fe70be)`），按 uid8 换成
+    完整号码 —— 否则日志页、统计页显示的名字和账号页对不上。取不到映射就原样保留，
+    打码值总比空着强。
     """
     value = raw.strip()
     if value.lower().startswith('uid='):
         value = value[4:].strip()
+    if '****' in value:
+        tail = _ACCT_UID8_TAIL.search(value)
+        if tail:
+            full = _phone_map().get(tail.group(1))
+            if full:
+                return f'{full}({tail.group(1)})'
     return value
 
 

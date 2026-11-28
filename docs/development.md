@@ -54,7 +54,8 @@ python -m unittest discover -s server/tests -t . -v
 
 | 改了哪里 | 要跑哪些 |
 |---|---|
-| 账号体检 / 自动停用（`services/credcheck.py`） | `test_credcheck*.py`、`test_account_disable.py`、`test_manual_disabled.py` |
+| 账号体检 / 自动停用 / 重登恢复（`services/credcheck.py`、`routers/accounts.py` 的登录与续期） | `test_credcheck*.py`、`test_account_disable.py`、`test_manual_disabled.py`、`test_relogin_recovery.py` |
+| 账号名显示（`wb2api.display_nickname`、`accountlog._normalize_account`） | `test_account_nickname_phone.py`、`test_accountlog.py` |
 | 账号状态、风控、启停（`services/wb2api.py`、账号页） | `test_account_*.py`、`test_risk*.py` |
 | 配置读写（`routers/settings.py`、上游 `config.json`） | `test_settings*.py`、`test_config*.py` |
 | 密钥与网关（`keysvc.py`、`routers/gateway.py`） | `test_keys*.py`、`test_gateway*.py`、`test_models*.py` |

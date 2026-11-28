@@ -1080,6 +1080,9 @@ async def _revive_after_login(uid: str, group: dict) -> None:
             await asyncio.sleep(_REVIVE_POLL_SECONDS)   # 还没被上游收录，再等等
             continue
         if not still:
+            # 系统禁用位是干净的，但可能还挂着「面板体检自动停用」那一刀 ——
+            # 一并处理，否则凭证更新了、调度仍然不派活。
+            await _release_auto_disable(uid, base_url=base_url, api_key=api_key)
             return                                      # 没被禁用，无需处理
         ok, msg, _ = await wb2api.revive_account(uid, base_url=base_url, api_key=api_key)
         logger.info('重新登录后自动解除系统禁用 uid=%s：%s%s',
@@ -1180,6 +1183,35 @@ _REVIVE_INLINE_WAIT_SECONDS = 6.0
 _REVIVE_INLINE_POLL_SECONDS = 1.0
 
 
+async def _release_auto_disable(uid: str, *, base_url: str | None,
+                                api_key: str | None) -> str:
+    """重登成功后，把「面板体检自动停用」的号放回调度。返回给界面看的一句话。
+
+    ## 为什么必须有这一步
+
+    `credcheck` 探到腾讯明确拒绝（401）时会把这个号的上游 `manual_disabled` 置位
+    —— 那是为了让它别再吃流量。但重登**只换了凭证**，这一位不会自己消失，号就
+    永远停在池外：凭证是新的、徽章还是红的、调度还是不派活。
+
+    ## 只解除我们自己停的
+
+    判据是 `manual_reason` 恰好等于 `credcheck.AUTO_DISABLE_REASON`。运维手动摘的号
+    写的是他自己的理由，原样保留 —— 那是人的决定，重登不等于他想启用。
+    """
+    flags = await wb2api.account_flags(uid, base_url=base_url, api_key=api_key)
+    if not flags or not flags.get('manual_disabled'):
+        return ''
+    if str(flags.get('manual_reason') or '') != credcheck.AUTO_DISABLE_REASON:
+        return ''
+    ok, msg, _code = await wb2api.set_manual_disabled(
+        uid, False, base_url=base_url, api_key=api_key)
+    logger.info('重登后解除面板体检自动停用 uid=%s：%s%s', uid[:8],
+                '成功' if ok else '失败', f'（{msg}）' if msg else '')
+    if ok:
+        return '已重新放回调度（此前因体检确认掉线被自动停用）'
+    return f'凭证已更新，但自动停用未能解除：{msg}'
+
+
 async def _revive_inline(uid: str, group: dict) -> dict:
     """重登成功后的**当场**解除禁用，返回给界面看的结构化结果。
 
@@ -1200,7 +1232,9 @@ async def _revive_inline(uid: str, group: dict) -> dict:
     while True:
         still = await wb2api.account_disabled(uid, base_url=base_url, api_key=api_key)
         if still is False:
-            return {'attempted': True, 'ok': True, 'still_disabled': False, 'message': ''}
+            return {'attempted': True, 'ok': True, 'still_disabled': False,
+                    'message': await _release_auto_disable(
+                        uid, base_url=base_url, api_key=api_key)}
         if still is True:
             ok, msg, after = await _revive_if_disabled(
                 uid, base_url=base_url, api_key=api_key)
@@ -1266,6 +1300,13 @@ def _save_and_finish(result: dict, realm_of_result: str, region_msg: str,
 
     if not existed:
         db.record_account_added(str(result['uid']), auth_dir)
+
+    # 新凭证落盘 = 上一次的体检结论必然过期，就地清掉。
+    # 不清的话，「已掉线」徽章会一直挂到有人手动点一次「测试」—— 重登本身就是为了
+    # 修这个，修完还红着，用户只能以为没修好（2026-11-28 反馈）。
+    # 只清面板这条记录（`account_credentials`）；上游另有 disabled / manual_disabled
+    # 两位，由下面的 revive 逻辑处理，两套状态不混在一起改。
+    db.delete_account_credential(str(result['uid']))
 
     # 目标账号只在这里取一次：下面要丢掉 state 上的记账，而提交方（auth_poll）
     # 还要用它做当场解除禁用。
@@ -2429,6 +2470,10 @@ async def _refresh_one_token(filename: str, base_dir: Path) -> dict:
         return {'ok': False,
                 'message': f'{message}，但写入账号文件失败：{exc}（有效期未保存）',
                 'nickname': nickname, 'uid': uid, 'expires_at': None}
+    # 新 token 落盘 = 上一次的体检结论过期。续期是用户主动修这个号的动作，
+    # 修完还挂着「已掉线」等于让他以为没修好（与登录路径同一处理）。
+    if uid:
+        db.delete_account_credential(uid)
     return {'ok': True, 'message': message, 'nickname': nickname,
             'uid': uid, 'expires_at': fields.get('expires_at')}
 
