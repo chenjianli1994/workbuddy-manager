@@ -555,7 +555,8 @@ def _group_entries() -> list[dict]:
         directory = Path(raw)
         if not directory.is_dir():
             continue
-        index, collisions = index_accounts(directory)
+        collisions: list[dict] = []
+        index = index_accounts(directory, collisions=collisions)
         entries.append({
             'group': group,
             'dir': directory,
