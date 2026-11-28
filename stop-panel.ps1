@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $root     = Split-Path -Parent $MyInvocation.MyCommand.Path
-$upstream = Join-Path (Split-Path -Parent $root) 'workbuddy2api'
+$upstream = Join-Path (Split-Path -Parent $root) 'workbuddy2api-src'
 $upstreamsDir   = Split-Path -Parent $root
 # 与 start-panel.ps1 保持同一份名单：这里多停的那几套，是各分组自己的号池。
 $extraUpstreams = @('workbuddy2api-wx')

@@ -66,7 +66,7 @@ function Fail([string]$m) { Write-Host $m -ForegroundColor Red }
 
 # 目录名 → 别名（-Only 里可以随便用哪一种）
 $aliases = @{
-    'workbuddy2api'    = @('default', 'main', '默认', '默认组')
+    'workbuddy2api-src' = @('default', 'main', '默认', '默认组', 'src')
     'workbuddy2api-wx' = @('wx', 'wechat', '微信', '微信组')
 }
 
@@ -104,7 +104,7 @@ function Get-PanelInfo {
 # 抄一份名单到这里迟早会和启动脚本对不上，症状是「新加的分组一键启动起了、
 # 重启脚本不知道」。所以优先从 start-panel.ps1 里解析，解析不到再退回目录扫描。
 function Get-UpstreamDirNames {
-    $names = @('workbuddy2api')
+    $names = @('workbuddy2api-src')
     $starter = Join-Path $root 'start-panel.ps1'
     if (Test-Path $starter) {
         $txt = [IO.File]::ReadAllText($starter, [Text.Encoding]::UTF8)

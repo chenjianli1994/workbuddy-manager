@@ -3,7 +3,7 @@
 # 由同目录的「一键启动.cmd」双击调用，也可单独运行：
 #   powershell -ExecutionPolicy Bypass -File start-panel.ps1
 #
-# 做四件事：环境自检 → 缺前端产物就自动构建 → 拉起上游 workbuddy2api(:7863)
+# 做四件事：环境自检 → 缺前端产物就自动构建 → 拉起上游 workbuddy2api-src(:7863)
 # 与管理端(:7864) → 打开浏览器。
 #
 # -NoBrowser 只启动服务、不开浏览器（供脚本调用/自检使用）。
@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $root     = Split-Path -Parent $MyInvocation.MyCommand.Path
-$upstream = Join-Path (Split-Path -Parent $root) 'workbuddy2api'
+$upstream = Join-Path (Split-Path -Parent $root) 'workbuddy2api-src'
 $upstreamsDir   = Split-Path -Parent $root
 # 额外的上游实例（可选）：每个分组可以有自己的一套号池 —— 独立 auth_dir、独立
 # state.json、独立端口，账号与「参与调度」开关互不干扰。目录不存在就跳过，只用
@@ -95,7 +95,7 @@ if (-not (Test-Path $python)) {
 $exe = Join-Path $upstream 'wb2api.exe'
 if (-not (Test-Path $exe)) {
     Fail "未找到上游程序：$exe"
-    Fail '请先构建上游：cd ..\workbuddy2api; go build -o wb2api.exe ./cmd/server'
+    Fail '请先构建上游：cd ..\workbuddy2api-src; go build -o wb2api.exe ./cmd/server'
     exit 1
 }
 if (-not (Test-Path (Join-Path $upstream 'config.json'))) {
