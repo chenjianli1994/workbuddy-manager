@@ -147,7 +147,7 @@ COMMON_HEADERS = {
     "X-CodeBuddy-Request": "1",
 }
 
-DEFAULT_AUTHS_DIR = r"E:\codex_pro\chajian_hub\workbuddy2api\auths"
+DEFAULT_AUTHS_DIR = r"E:\codex_pro\chajian_hub\workbuddy2api-src\auths"
 SCRIPT_DIR = Path(__file__).resolve().parent
 STATE_DIR = SCRIPT_DIR.parent / "data" / "copilot_login"   # 登录中间态（含 token，权限 0600）
 
