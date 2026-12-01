@@ -170,6 +170,55 @@ def collect(window_seconds: int = WINDOW_SECONDS, *,
     return out
 
 
+def collect_recent(limit: int = 30) -> dict[str, dict]:
+    """每个账号**最近 N 次**调用的速率中位数，按 uid8 归并。只读。
+
+    与 `collect()` 的分工：那个是拿来做**池内横向比较**的基准，所以按时间窗取样、
+    且要求 `completion_tokens >= MIN_TOKENS` —— 短回答的速率噪声会污染中位数，
+    小样本必须剔除。这里回答的是另一个问题「这个号最近几次快不快」，因此：
+
+      · 按**条数**取，不按时间窗（用户要看的就是「最近 30 次」）；
+      · **不设 token 门槛**：设了就会变成「最近 30 次长回答」，只做短请求的号
+        永远样本不足 —— 而那种号恰恰是最该看一眼的（短请求最容易暴露上游限速）；
+      · 仍然取中位数抗抖动，并把样本数一并返回，够不够下结论交给界面判断。
+
+    失败请求不进统计（算不出速率：没有 completion，或生成耗时非正）。同一 uid8
+    改过昵称、或账号文件重导过时 `account` 列会有多个标签 —— 先把每个标签各自
+    取最近 N 条，再按 uid8 合并、重新截断到 N，否则一个号的样本会被摊成两份。
+    """
+    rows = db.query(
+        'SELECT account, ts, completion_tokens, latency_ms, ft FROM ('
+        '  SELECT account, ts, completion_tokens, latency_ms,'
+        '         COALESCE(first_token_ms, 0) AS ft,'
+        '         ROW_NUMBER() OVER (PARTITION BY account ORDER BY ts DESC) AS rn'
+        '  FROM request_logs'
+        '  WHERE stream = 1 AND status = 200 AND completion_tokens > 0'
+        '    AND account IS NOT NULL'
+        '    AND latency_ms > COALESCE(first_token_ms, 0)'
+        ') WHERE rn <= ?',
+        (int(limit),),
+    )
+    per_uid: dict[str, list[tuple[float, float]]] = {}
+    for row in rows:
+        uid = uid_of(row['account'])
+        if not uid:
+            continue
+        gen_ms = int(row['latency_ms'] or 0) - int(row['ft'] or 0)
+        ct = int(row['completion_tokens'] or 0)
+        if gen_ms <= 0 or ct <= 0:
+            continue
+        per_uid.setdefault(uid, []).append(
+            (float(row['ts'] or 0), ct / (gen_ms / 1000.0)))
+    out: dict[str, dict] = {}
+    for uid, samples in per_uid.items():
+        samples.sort(key=lambda item: -item[0])
+        rates = [rate for _, rate in samples[:limit]]
+        if not rates:
+            continue
+        out[uid] = {'rate': round(statistics.median(rates), 1),
+                    'samples': len(rates)}
+    return out
+
 def evaluate(stats: list[dict]) -> dict:
     """算 score 与建议动作。纯函数，不碰数据库也不碰文件。"""
     usable = [s for s in stats if s['samples'] >= MIN_SAMPLES and s['rate'] > 0]

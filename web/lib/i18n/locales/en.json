@@ -426,6 +426,8 @@
     "restartConfirm": "Restart",
     "colNickname": "Nickname",
     "colStatus": "Status",
+    "colSpeed": "Rate",
+    "speedTitle": "Median generation rate over the last {n} successful calls (completion ÷ generation time, excluding time-to-first-token). Shows — when there are fewer than 3 samples.",
     "colExpiry": "Token validity",
     "colActions": "Actions",
     "searchPlaceholder": "Search nickname / UID / file / note",

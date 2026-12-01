@@ -399,6 +399,8 @@
     "restartConfirm": "재시작",
     "colNickname": "닉네임",
     "colStatus": "상태",
+    "colSpeed": "속도",
+    "speedTitle": "최근 성공 호출 {n}회의 생성 속도 중앙값(completion ÷ 생성 시간, 첫 토큰 대기 제외). 샘플이 3회 미만이면 — 로 표시.",
     "colExpiry": "Token 유효 기간",
     "colActions": "작업",
     "searchPlaceholder": "닉네임 / UID / 파일명 / 메모 검색",

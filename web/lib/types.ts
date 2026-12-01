@@ -90,7 +90,16 @@ export interface Account {
    * 晚几秒 —— 刚打完的请求可能还没算上。没回填上的请求（account 为空）
    * 不计入任何账号：把它们摊给谁都算错。
    */
-  calls_today?: number;
+  calls_today?: number;  /**
+   * 最近 30 次成功流式调用的生成速率中位数（tok/s）：completion ÷ 生成耗时，
+   * 不含首字等待。取中位数是为了不被单次抖动带偏。
+   *
+   * 没有样本时是 null 而不是 0 —— 0 会被读成「这个号卡住了」，
+   * 而实际只是「还没有够用的样本」，两者的处置完全不同。
+   */
+  speed_tok_s?: number | null;
+  /** 上面那个数字用了几次样本（少于 3 次时界面显示 —） */
+  speed_samples?: number;
   rate_limited_models?: {
     model: string;
     /** 该模型的冷却截止（已被 soft_rate_max 截断） */

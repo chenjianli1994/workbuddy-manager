@@ -1410,6 +1410,40 @@ export default function AccountsPage() {
     );
   }
 
+  /** 最近 N 次调用的生成速率（tok/s）。
+   *
+   *  为什么值得单列：余额与「本日调用」说的是**有多少**和**被用了多少次**，
+   *  都看不出这个号**跑起来快不快** —— 而这恰恰是最该知道的一件事：同一个池子里
+   *  快慢能差两三倍（实测 56.4 与 258.7 并存），界面上却都是「在线」。
+   *
+   *  口径：请求日志里该账号最近 30 次成功流式调用的 `completion ÷ 生成耗时`
+   *  （生成耗时 = 总耗时 − 首字等待）取中位数。取中位数而不是平均，是不被单次
+   *  抖动带偏；不含首字等待，因为那一部分受排队与缓存命中影响，与「吐字快不快」
+   *  是两件事 —— 混进去会得出「缓存命中高的号更慢」这种反向结论。
+   *
+   *  样本少于 3 次显示「—」：一两次说明不了问题，新导入的号本来也没有历史。
+   *  后端没有样本时给的是 null 而不是 0，所以这里不会出现「0 tok/s」。
+   */
+  function renderSpeed(a: Account) {
+    const rate = a.speed_tok_s;
+    const samples = a.speed_samples ?? 0;
+    const title = t('accounts.speedTitle', { n: samples });
+    if (rate === null || rate === undefined || samples < 3) {
+      return <span className="text-xs text-muted-foreground" title={title}>—</span>;
+    }
+    // 120 / 60 不是拍的：池内实测快号 167–259、慢号 56–90，中段 100–150 是
+    // 「有点慢但能用」。分档只给人一眼分辨，不参与任何调度判断。
+    const tone = rate >= 120 ? 'text-foreground'
+      : rate >= 60 ? 'text-amber-600 dark:text-amber-500'
+        : 'text-red-600 dark:text-red-500';
+    return (
+      <span className={`text-xs tabular-nums ${tone}`} title={title}>
+        {rate.toFixed(1)}
+        <span className="ml-0.5 text-[10px] text-muted-foreground">tok/s</span>
+      </span>
+    );
+  }
+
   /** 本日调用次数。
    *
    *  为什么值得单列一列：余额与「今日 +N」说的是**存量与收益**，看不出这个号
@@ -2285,12 +2319,15 @@ export default function AccountsPage() {
         <Table className="table-fixed wb-first-left [&_td]:overflow-hidden">
           <TableHeader>
             <TableRow className="border-b border-border/60 hover:bg-transparent">
-              <TableHead className="w-[16%] pl-4 text-[11px] text-muted-foreground">{t('accounts.colNickname')}</TableHead>
+              <TableHead className="w-[15%] pl-4 text-[11px] text-muted-foreground">{t('accounts.colNickname')}</TableHead>
               <TableHead className="w-[8%] text-[11px] text-muted-foreground">{t('accounts.colScheduling')}</TableHead>
-              <TableHead className="w-[12%] text-[11px] text-muted-foreground">{t('accounts.colStatus')}</TableHead>
-              <TableHead className="w-[16%] text-[11px] text-muted-foreground">{t('metric.credits')}</TableHead>
-              <TableHead className="w-[12%] text-[11px] text-muted-foreground">{t('accounts.colCallsToday')}</TableHead>
-              <TableHead className="w-[11%] text-[11px] text-muted-foreground">{t('accounts.colExpiry')}</TableHead>
+              <TableHead className="w-[11%] text-[11px] text-muted-foreground">{t('accounts.colStatus')}</TableHead>
+              {/* 速率：紧跟在状态后面 —— 两者回答的是同一个问题「这个号现在能不能用」，
+                  分开放会让人在两列之间来回看（见 renderSpeed 的说明）。 */}
+              <TableHead className="w-[6%] text-[11px] text-muted-foreground">{t('accounts.colSpeed')}</TableHead>
+              <TableHead className="w-[14%] text-[11px] text-muted-foreground">{t('metric.credits')}</TableHead>
+              <TableHead className="w-[11%] text-[11px] text-muted-foreground">{t('accounts.colCallsToday')}</TableHead>
+              <TableHead className="w-[10%] text-[11px] text-muted-foreground">{t('accounts.colExpiry')}</TableHead>
               {hasProxyUi && <TableHead className="w-[9%] text-[11px] text-muted-foreground">{t('accounts.proxyLine')}</TableHead>}
               {isAdmin && <TableHead className="w-[300px] whitespace-nowrap pr-4 text-right text-[11px] text-muted-foreground">{t('accounts.colActions')}</TableHead>}
             </TableRow>
@@ -2334,6 +2371,7 @@ export default function AccountsPage() {
                     <div className="mt-1 max-w-full">{renderModelLimit(a)}</div>
                   )}
                 </TableCell>
+                <TableCell>{renderSpeed(a)}</TableCell>
                 <TableCell>{renderCredits(a)}</TableCell>
                 <TableCell>
                   <div className="space-y-0.5">

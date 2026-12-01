@@ -770,6 +770,11 @@ async def list_accounts(upstream_id: int | None = Query(None),
     # 逐账号记录（它只打一行汇总），所以首次进入面板时可能显示未签到，
     # 手动点一次拿到 10001 后就归位了 —— 这一点在界面上如实说明。
     done_today = db.checkin_done_since(_today_start())
+    # 最近 N 次调用的速率（tok/s），给「状态」右边新增的那一列用。口径见
+    # speedhealth.collect_recent：按**条数**取、不设 token 门槛、取中位数抗抖动。
+    # 走 to_thread：它要扫一遍请求日志（窗口函数按账号截断），别按住事件循环。
+    # 没有本地目录的分组 accounts 为空，不必白扫一遍请求日志。
+    speeds = (await asyncio.to_thread(speedhealth.collect_recent)) if accounts else {}
     # 本日调用次数：请求日志里**今天**落在各账号上的条数。账号列由上游日志回填
     # （见 accountlog），日志里写的是 `昵称(uid8)` —— 用与任务记录同一个归一化
     # 规则取 uid8 再挂到账号上，绝不按昵称匹配（昵称会变，而且会重复）。
@@ -802,6 +807,11 @@ async def list_accounts(upstream_id: int | None = Query(None),
         # 最前面，而事实是我们**不知道**它什么时候被调用过（可能是 90 天前的
         # 日志已被清理）。前端据此把这批账号排到最后并显示「—」。
         a['last_called'] = last_called_by_uid.get(uid[:8])
+        # 速率列：没有样本给 null 而不是 0 —— 0 tok/s 会被读成「这个号卡住了」，
+        # 而我们实际只是「还没有够用的样本」，两者该做的处置完全不同。
+        sp = speeds.get(uid[:8].lower())
+        a['speed_tok_s'] = sp['rate'] if sp else None
+        a['speed_samples'] = int(sp['samples']) if sp else 0
         cred = creds.get(uid)
         a['credential_ok'] = None if cred is None else bool(cred['ok'])
         a['credential_checked_at'] = None if cred is None else int(cred['checked_at'])

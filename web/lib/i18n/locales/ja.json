@@ -399,6 +399,8 @@
     "restartConfirm": "再起動",
     "colNickname": "ニックネーム",
     "colStatus": "状態",
+    "colSpeed": "速度",
+    "speedTitle": "直近 {n} 回の成功呼び出しにおける生成速度の中央値（completion ÷ 生成時間、初回トークン待ちを除く）。サンプルが 3 件未満のときは — を表示。",
     "colExpiry": "Token 有効期限",
     "colActions": "操作",
     "searchPlaceholder": "ニックネーム / UID / ファイル名 / メモで検索",

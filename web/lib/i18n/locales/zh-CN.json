@@ -399,6 +399,8 @@
     "restartConfirm": "重启",
     "colNickname": "昵称",
     "colStatus": "状态",
+    "colSpeed": "速率",
+    "speedTitle": "最近 {n} 次成功调用的生成速率中位数（completion ÷ 生成耗时，不含首字等待）。样本少于 3 次显示 —。",
     "colExpiry": "Token 有效期",
     "colActions": "操作",
     "searchPlaceholder": "搜索昵称 / UID / 文件名 / 备注",
