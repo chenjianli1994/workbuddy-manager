@@ -100,3 +100,7 @@ C 没有任何快过期积分，却独占了一整段会话流量。会话持续
 面板侧的慢号识别（`server/services/speedhealth.py`）用的是
 `completion_tokens / ((latency_ms - first_token_ms) / 1000)`（生成段口径）、滑动窗口
 中位数、至少 3 个样本，并对降权设 6 小时自动恢复 —— 单次抖动不会把账号永久降权。
+
+账号页那一列「速率」是同一个文件里的**另一个函数**（`collect_recent`）：按条数取最近
+30 次、不设 token 门槛、给绝对值，只显示不参与调度。两套口径的区别与理由见
+`docs/account-speed-column.md`。
