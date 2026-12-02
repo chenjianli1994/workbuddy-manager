@@ -14,7 +14,7 @@ from starlette.middleware.gzip import GZipMiddleware
 import json
 import logging
 
-from . import config, db, inflight, logsetup, redpacket, security
+from . import config, db, inflight, logsetup, redpacket, security, staticmime
 from .iputil import client_ip
 from .stdio_utf8 import force_utf8_stdio
 from .routers import (
@@ -34,6 +34,10 @@ from .services import (
 # 一旦出现 emoji（账号昵称就可能带）就会抛 UnicodeEncodeError —— 与「成长任务」
 # 那次崩溃同源（issue #147），只是触发条件更少。
 force_utf8_stdio()
+
+# 静态产物必须按标准 MIME 下发：Windows 注册表可能把 .js/.mjs 映射成
+# text/plain，浏览器会拒绝执行并白屏（PR #506）。放在任何静态响应之前。
+staticmime.install()
 
 logger = logging.getLogger(__name__)
 
@@ -177,7 +181,7 @@ def _warn_if_exposed() -> None:
 
 app = FastAPI(
     title='WorkBuddy Manager',
-    version='2.12.1',
+    version='2.12.2',
     lifespan=lifespan,
     # 生产环境默认关闭交互式文档与 OpenAPI 描述：
     # 它们会把管理接口全貌（路径、参数、结构）暴露给任何未认证访问者，

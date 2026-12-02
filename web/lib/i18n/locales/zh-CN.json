@@ -936,7 +936,12 @@
     "copyField": "复制{field}",
     "colCost": "费用",
     "rowCost": "估算费用（官方价）",
-    "costUnavailable": "无价目（模型未收录）"
+    "costUnavailable": "无价目（模型未收录）",
+    "filterAccount": "账号",
+    "allAccounts": "全部账号",
+    "accountNone": "未采集",
+    "accountNameWithUid": "{name} · {uid8}",
+    "accountCollisionLabel": "{names} · {uid8}（{count} 个账号共用，无法分开筛选）"
   },
   "security": {
     "title": "安全与 IP 管控",

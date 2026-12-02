@@ -46,6 +46,10 @@ services:
       # 十几分钟；这里按「距上一个数据帧」计时（工具调用增量也算活跃，纯保活不算），
       # 超时主动断开（issue #485）。
       WB_STREAM_IDLE_TIMEOUT: ${WB_STREAM_IDLE_TIMEOUT:-}
+      # 等待上游首帧的兜底上限（秒，留空 = 默认 120）。日常请用面板
+      # 「设置 → 上游配置 → 首帧等待上限」调整：网关会按该值加 30 秒等待，
+      # 这里只在该配置项不存在/不可读时兜底，同时作为下限。
+      WB_UPSTREAM_TIMEOUT: ${WB_UPSTREAM_TIMEOUT:-}
       # 数据库维护与保留期（issue #492，可选；留空 = 默认 90 天 / 6 小时 / 256 MiB，
       # 0 = 永久保留）。只列这几项：不写进 environment 的变量在 .env 里设了也不会生效。
       WB_RETENTION_DAYS: ${WB_RETENTION_DAYS:-}
@@ -59,6 +63,10 @@ services:
       WB2API_CONTAINER: workbuddy2api
       # 首启管理员密码；不设则随机生成并打印到日志（推荐首启后立即改）
       # WB_ADMIN_PASSWORD: "改成你的强密码"
+      # 登录全局限速（跨 IP 的失败窗口）：留空 = 默认 60 次 / 60 秒。
+      # 达到上限后登录接口在密码校验前直接 429，窗口结束自动恢复。
+      WB_LOGIN_RATE_MAX: ${WB_LOGIN_RATE_MAX:-}
+      WB_LOGIN_RATE_WINDOW: ${WB_LOGIN_RATE_WINDOW:-}
       # 一键更新的下载代理 / GitHub 镜像加速（国内机器建议填后者）
       WB_UPDATE_PROXY: ${WB_UPDATE_PROXY:-}
       WB_GITHUB_MIRROR: ${WB_GITHUB_MIRROR:-}

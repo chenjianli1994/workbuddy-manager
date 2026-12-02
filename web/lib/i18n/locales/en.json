@@ -963,7 +963,12 @@
     "copyField": "Copy {field}",
     "colCost": "Cost",
     "rowCost": "Estimated cost (list price)",
-    "costUnavailable": "No price (model not listed)"
+    "costUnavailable": "No price (model not listed)",
+    "filterAccount": "Account",
+    "allAccounts": "All accounts",
+    "accountNone": "Not captured",
+    "accountNameWithUid": "{name} · {uid8}",
+    "accountCollisionLabel": "{names} · {uid8} ({count} accounts share this ID; they cannot be filtered separately)"
   },
   "security": {
     "title": "Security & IP control",
@@ -2236,7 +2241,11 @@
     "路径必须存在于上游容器内且可读；写错会导致上游启动失败、反代不可用。不确定就留空。": "The path must exist and be readable inside the upstream container; a wrong value makes upstream fail to start and the gateway unavailable. Leave it empty if unsure.",
     "留空 = 使用内置默认": "empty = use the built-in default",
     "账号页的「参与调度」开关走哪条路。**开启后**上游提供停用接口：关闭调度只摘除转发流量，签到与令牌保活照常执行（积分与凭证保持活跃）；不开启则回退为改文件名，那会让账号完全退出账号池、任务也一并停止。改动后**需重启上游容器**才生效（上游只在启动时读这个开关）。": "Which path the \"Scheduling\" switch on the Accounts page takes. **When enabled**, the upstream provides a disable endpoint: turning scheduling off only removes the account from traffic, while check-in and token keep-alive keep running (credits and credentials stay live). With it off, the panel falls back to renaming the file, which takes the account fully out of the pool and stops its jobs too. A change **requires an upstream container restart** (the upstream reads this switch only at startup).",
-    "让「参与调度」开关只摘除转发流量（签到 / 保活照常、积分与凭证保持活跃）。不开启时关闭调度会回退为「改文件名」，账号会完全退出账号池、任务一并停止。**需重启上游容器生效**；且上游要求 api_key 非空，否则拒绝启动": "Makes the \"Scheduling\" switch remove the account from traffic only (check-in / keep-alive keep running, credits and credentials stay live). With it off, turning scheduling off falls back to renaming the file, which takes the account fully out of the pool and stops its jobs. **Requires an upstream container restart**; the upstream also refuses to start with an empty api_key"
+    "让「参与调度」开关只摘除转发流量（签到 / 保活照常、积分与凭证保持活跃）。不开启时关闭调度会回退为「改文件名」，账号会完全退出账号池、任务一并停止。**需重启上游容器生效**；且上游要求 api_key 非空，否则拒绝启动": "Makes the \"Scheduling\" switch remove the account from traffic only (check-in / keep-alive keep running, credits and credentials stay live). With it off, turning scheduling off falls back to renaming the file, which takes the account fully out of the pool and stops its jobs. **Requires an upstream container restart**; the upstream also refuses to start with an empty api_key",
+    "出站标识与超时": "Outbound identity & timeouts",
+    "网关向腾讯发起请求时的客户端标识与首帧等待上限": "Client identity used towards Tencent and how long to wait for the first frame",
+    "首帧等待上限": "First-frame wait limit",
+    "长上下文请求从发出到上游开始返回的最长等待。超过仍未开始返回会报 502；超长上下文的首帧经常超过 2 分钟时可调高。保存后会尝试自动重载上游，网关按该值加 30 秒等待，超时时优先把上游自己的错误返回给客户端": "Longest wait from sending a long-context request until upstream starts responding. If nothing arrives by then, the request fails with 502; raise it when first frames for very long contexts regularly exceed 2 minutes. Saving tries to reload upstream automatically; the gateway waits this value plus 30 seconds and prefers to return upstream's own error on timeout."
   },
   "redPacket": {
     "title": "Red packets",
