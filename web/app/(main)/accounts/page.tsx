@@ -1300,7 +1300,10 @@ export default function AccountsPage() {
     return (
       <Button
         variant="outline" size="sm"
-        className="h-auto max-w-full cursor-pointer whitespace-normal rounded-lg px-2 py-1 text-left text-[11px] text-amber-600 dark:text-amber-400"
+        // line-clamp-2：状态列从 10% 收窄到 8% 后，这一行（「模型受限 deepseek-v4.1-flash
+        // 8.0小时后解禁」）在列内要折成五六行，把整行撑高。截到两行 + 省略号，
+        // 完整清单本来就在点击后的弹窗里，不靠这里逐字读。
+        className="line-clamp-2 h-auto max-w-full cursor-pointer whitespace-normal rounded-lg px-2 py-1 text-left text-[11px] text-amber-600 dark:text-amber-400"
         aria-haspopup="dialog"
         onClick={() => setModelLimitTarget(a)}
       >
@@ -1583,7 +1586,7 @@ export default function AccountsPage() {
 
   function renderExpiry(a: Account) {
     if (a.expires_at <= 0) {
-      return <div className="w-[150px] text-[11px] text-muted-foreground">{t('metric.unknown')}</div>;
+      return <div className="w-full text-[11px] text-muted-foreground">{t('metric.unknown')}</div>;
     }
     const pct = expiryBarPercent(a.remain_seconds, a.ttl_seconds);
     const vis = expiryVisual(a.remain_seconds);
@@ -1592,7 +1595,11 @@ export default function AccountsPage() {
     // 补一行签发时间（≈ 最近一次刷新）才能区分——后者是保活没覆盖到的隐患账号。
     const issued = a.issued_at ?? null;
     return (
-      <div className="w-[150px]">
+      // w-full 而不是写死 w-[150px]：表格是 table-fixed + 百分比列宽，写死像素的
+      // 内容一旦比列宽就整块被 td 的 overflow-hidden 裁掉（「最后续期 6 小时前」
+      // 就是这么丢掉后半截的）。跟随列宽后，列变窄时进度条与文字等比收缩，
+      // 不会出现「内容比格子宽」这种只能截断的死局。
+      <div className="w-full">
         <div className={`mb-1 text-[11px] font-medium tabular-nums ${vis.textClass}`}>
           {fmtRemain(a.remain_seconds)}
         </div>
@@ -2371,18 +2378,24 @@ export default function AccountsPage() {
         <Table className="table-fixed wb-first-left [&_td]:overflow-hidden">
           <TableHeader>
             <TableRow className="border-b border-border/60 hover:bg-transparent">
-              <TableHead className="w-[14%] pl-4 text-[11px] text-muted-foreground">{t('accounts.colNickname')}</TableHead>
+              <TableHead className="w-[15%] pl-4 text-[11px] text-muted-foreground">{t('accounts.colNickname')}</TableHead>
               <TableHead className="w-[7%] text-[11px] text-muted-foreground">{t('accounts.colScheduling')}</TableHead>
-              <TableHead className="w-[10%] text-[11px] text-muted-foreground">{t('accounts.colStatus')}</TableHead>
+              {/* 状态：内容是「正常 / 冷却中 / 手动停用 / 需重新登录」这类 2~5 字徽章。
+                  8% 是下限——「需重新登录」五个字加圆角内边距约 80px，再窄就会被
+                  td 的 overflow-hidden 裁掉半个字。省下来的宽度给了昵称和积分。 */}
+              <TableHead className="w-[8%] text-[11px] text-muted-foreground">{t('accounts.colStatus')}</TableHead>
               {/* 权重：紧跟状态 —— 状态说「能不能用」，权重说「轮不轮得到它」，
-                  两列连起来才回答得了「这个号为什么一直没被派活」。 */}
-              <TableHead className="w-[7%] text-[11px] text-muted-foreground">{t('accounts.colPickWeight')}</TableHead>
+                  两列连起来才回答得了「这个号为什么一直没被派活」。
+                  内容是 4 个字符的数字（如 21.4），5% 富余，不需要更宽。 */}
+              <TableHead className="w-[5%] text-[11px] text-muted-foreground">{t('accounts.colPickWeight')}</TableHead>
               {/* 速率：紧跟在状态后面 —— 两者回答的是同一个问题「这个号现在能不能用」，
                   分开放会让人在两列之间来回看（见 renderSpeed 的说明）。 */}
               <TableHead className="w-[6%] text-[11px] text-muted-foreground">{t('accounts.colSpeed')}</TableHead>
-              <TableHead className="w-[12%] text-[11px] text-muted-foreground">{t('metric.credits')}</TableHead>
+              <TableHead className="w-[13%] text-[11px] text-muted-foreground">{t('metric.credits')}</TableHead>
               <TableHead className="w-[9%] text-[11px] text-muted-foreground">{t('accounts.colCallsToday')}</TableHead>
-              <TableHead className="w-[10%] text-[11px] text-muted-foreground">{t('accounts.colExpiry')}</TableHead>
+              {/* 有效期：内容是「27.7 天」+ 进度条 + 「最后续期 6 小时前」三行，
+                  12% 是能容下那行副文案的下限（11px 字号约 110px 宽）。 */}
+              <TableHead className="w-[12%] text-[11px] text-muted-foreground">{t('accounts.colExpiry')}</TableHead>
               {hasProxyUi && <TableHead className="w-[9%] text-[11px] text-muted-foreground">{t('accounts.proxyLine')}</TableHead>}
               {isAdmin && <TableHead className="w-[300px] whitespace-nowrap pr-4 text-right text-[11px] text-muted-foreground">{t('accounts.colActions')}</TableHead>}
             </TableRow>
