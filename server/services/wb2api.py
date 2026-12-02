@@ -529,6 +529,13 @@ def merge_pool_status(accounts: list[dict], status: dict) -> list[dict]:
         a['success_count'] = p.get('success_count')
         a['in_flight'] = p.get('in_flight')
         a['breaker_fails'] = p.get('breaker_fails')
+        # 综合权重（上游 /status 的 pick_score）：选号时用来排 Top-5 的那个分数，
+        # 由「余额比例 × credit_weight + 到期分档加成 + 闲置补偿」相加，最后再乘
+        # auth 文件里手写的 weight。透传出来给「权重」列用。
+        # 停用 / 冷却中的号上游也照算（不进池是健康检查挡的，不是分数为 0），
+        # 所以这一列在停用号上同样有值 —— 正好用来判断「放回池里能不能排上队」。
+        # 不在池里的号（上游没加载）没有这个字段，前端显示 —。
+        a['pick_score'] = p.get('pick_score')
         # 连败降权（上游 issue #114）：连续 N 次「不罚号的失败」后把账号临时移出池
         # （默认阈值 5、降权 10 分钟）。**上游把它计入 cooling**（其 entry.healthy()
         # 的三个截止是或门），所以我们这边必须单独透出，否则「冷却中」里混着两类

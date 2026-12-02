@@ -399,6 +399,8 @@
     "restartConfirm": "重啟",
     "colNickname": "暱稱",
     "colStatus": "狀態",
+    "colPickWeight": "權重",
+    "pickWeightTitle": "當前綜合權重：餘額比例 × credit_weight ＋ 到期分檔加成 ＋ 閒置補償，最後乘上 auth 裡手寫的 weight。停用中的號也照算——它不進候選池是被健康檢查擋的，不是分數為 0。",
     "colSpeed": "速率",
     "speedTitle": "最近 {n} 次成功呼叫的生成速率中位數（completion ÷ 生成耗時，不含首字等待）。樣本少於 3 次顯示 —。",
     "colExpiry": "Token 有效期",

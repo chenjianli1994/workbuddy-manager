@@ -399,6 +399,8 @@
     "restartConfirm": "再起動",
     "colNickname": "ニックネーム",
     "colStatus": "状態",
+    "colPickWeight": "重み",
+    "pickWeightTitle": "現在の総合重み：残高比率 × credit_weight ＋ 期限ティア加算 ＋ アイドル加算、最後に auth に手書きした weight を掛けた値。無効化中のアカウントも算出します——プールに入らないのはヘルスチェックによるもので、スコアが 0 なわけではありません。",
     "colSpeed": "速度",
     "speedTitle": "直近 {n} 回の成功呼び出しにおける生成速度の中央値（completion ÷ 生成時間、初回トークン待ちを除く）。サンプルが 3 件未満のときは — を表示。",
     "colExpiry": "Token 有効期限",

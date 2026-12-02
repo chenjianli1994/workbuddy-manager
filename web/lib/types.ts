@@ -100,6 +100,17 @@ export interface Account {
   speed_tok_s?: number | null;
   /** 上面那个数字用了几次样本（少于 3 次时界面显示 —） */
   speed_samples?: number;
+  /**
+   * 上游此刻给这个号算出的**综合权重** —— 就是选号时用来排 Top-5 的那个分数。
+   *
+   * 构成：余额比例 × `credit_weight` + 到期分档加成 + 闲置补偿，
+   * 最后再乘上 auth 文件里手写的 `weight`（没有就是 1）。
+   *
+   * 停用 / 冷却中的号也照算：它们不进候选池是被健康检查挡住的，不是分数为 0。
+   * 所以这里给的是「假如把它放回池里，它会排在什么位置」，适合判断一个
+   * 停用号值不值得重登回来。
+   */
+  pick_score?: number;
   rate_limited_models?: {
     model: string;
     /** 该模型的冷却截止（已被 soft_rate_max 截断） */

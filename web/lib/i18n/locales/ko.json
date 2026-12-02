@@ -399,6 +399,8 @@
     "restartConfirm": "재시작",
     "colNickname": "닉네임",
     "colStatus": "상태",
+    "colPickWeight": "가중치",
+    "pickWeightTitle": "현재 종합 가중치: 잔액 비율 × credit_weight + 만료 등급 가산 + 유휴 가산, 마지막에 auth에 직접 적은 weight를 곱한 값. 비활성 계정도 계산합니다 — 풀에 들어가지 않는 것은 상태 검사 때문이며 점수가 0인 것이 아닙니다.",
     "colSpeed": "속도",
     "speedTitle": "최근 성공 호출 {n}회의 생성 속도 중앙값(completion ÷ 생성 시간, 첫 토큰 대기 제외). 샘플이 3회 미만이면 — 로 표시.",
     "colExpiry": "Token 유효 기간",

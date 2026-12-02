@@ -426,6 +426,8 @@
     "restartConfirm": "Restart",
     "colNickname": "Nickname",
     "colStatus": "Status",
+    "colPickWeight": "Weight",
+    "pickWeightTitle": "Current composite weight: credit ratio x credit_weight + due-tier bonus + idle bonus, then multiplied by the hand-written weight in the auth file. Disabled accounts are scored too - they are kept out of the pool by the health check, not by a zero score.",
     "colSpeed": "Rate",
     "speedTitle": "Median generation rate over the last {n} successful calls (completion ÷ generation time, excluding time-to-first-token). Shows — when there are fewer than 3 samples.",
     "colExpiry": "Token validity",

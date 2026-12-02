@@ -1457,6 +1457,34 @@ export default function AccountsPage() {
     );
   }
 
+  /** 当前综合权重 —— 上游选号时用来排 Top-5 的那个分数。
+   *
+   *  为什么值得单列一列：状态列只说「能不能用」，看不出「轮不轮得到它」。
+   *  两个都在线的号，一个 21 分、一个 6 分，后者可能一整天都排不上候选；
+   *  用户看到的「这个号怎么一直没被调用」，答案就在这一列。
+   *
+   *  分数 = 余额比例 × credit_weight + 到期分档加成 + 闲置补偿，
+   *  最后再乘 auth 文件里手写的 weight（没有就是 1）—— 所以它和 auth 里
+   *  那个 `weight` 不是一回事：那是乘数，这是乘完之后的整体。
+   *
+   *  停用 / 冷却中的号也照算：它们不进候选池是被健康检查挡的，不是分数为 0。
+   *  照实显示反而有用 —— 「假如把它放回来，它能不能排上队」一目了然。
+   */
+  function renderPickScore(a: Account) {
+    const score = a.pick_score;
+    if (score === null || score === undefined) {
+      return <span className="text-xs text-muted-foreground">—</span>;
+    }
+    return (
+      <span
+        className="text-xs tabular-nums text-foreground"
+        title={t('accounts.pickWeightTitle')}
+      >
+        {score.toFixed(1)}
+      </span>
+    );
+  }
+
   /** 本日调用次数。
    *
    *  为什么值得单列一列：余额与「今日 +N」说的是**存量与收益**，看不出这个号
@@ -2343,14 +2371,17 @@ export default function AccountsPage() {
         <Table className="table-fixed wb-first-left [&_td]:overflow-hidden">
           <TableHeader>
             <TableRow className="border-b border-border/60 hover:bg-transparent">
-              <TableHead className="w-[15%] pl-4 text-[11px] text-muted-foreground">{t('accounts.colNickname')}</TableHead>
-              <TableHead className="w-[8%] text-[11px] text-muted-foreground">{t('accounts.colScheduling')}</TableHead>
-              <TableHead className="w-[11%] text-[11px] text-muted-foreground">{t('accounts.colStatus')}</TableHead>
+              <TableHead className="w-[14%] pl-4 text-[11px] text-muted-foreground">{t('accounts.colNickname')}</TableHead>
+              <TableHead className="w-[7%] text-[11px] text-muted-foreground">{t('accounts.colScheduling')}</TableHead>
+              <TableHead className="w-[10%] text-[11px] text-muted-foreground">{t('accounts.colStatus')}</TableHead>
+              {/* 权重：紧跟状态 —— 状态说「能不能用」，权重说「轮不轮得到它」，
+                  两列连起来才回答得了「这个号为什么一直没被派活」。 */}
+              <TableHead className="w-[7%] text-[11px] text-muted-foreground">{t('accounts.colPickWeight')}</TableHead>
               {/* 速率：紧跟在状态后面 —— 两者回答的是同一个问题「这个号现在能不能用」，
                   分开放会让人在两列之间来回看（见 renderSpeed 的说明）。 */}
               <TableHead className="w-[6%] text-[11px] text-muted-foreground">{t('accounts.colSpeed')}</TableHead>
-              <TableHead className="w-[14%] text-[11px] text-muted-foreground">{t('metric.credits')}</TableHead>
-              <TableHead className="w-[11%] text-[11px] text-muted-foreground">{t('accounts.colCallsToday')}</TableHead>
+              <TableHead className="w-[12%] text-[11px] text-muted-foreground">{t('metric.credits')}</TableHead>
+              <TableHead className="w-[9%] text-[11px] text-muted-foreground">{t('accounts.colCallsToday')}</TableHead>
               <TableHead className="w-[10%] text-[11px] text-muted-foreground">{t('accounts.colExpiry')}</TableHead>
               {hasProxyUi && <TableHead className="w-[9%] text-[11px] text-muted-foreground">{t('accounts.proxyLine')}</TableHead>}
               {isAdmin && <TableHead className="w-[300px] whitespace-nowrap pr-4 text-right text-[11px] text-muted-foreground">{t('accounts.colActions')}</TableHead>}
@@ -2395,6 +2426,7 @@ export default function AccountsPage() {
                     <div className="mt-1 max-w-full">{renderModelLimit(a)}</div>
                   )}
                 </TableCell>
+                <TableCell>{renderPickScore(a)}</TableCell>
                 <TableCell>{renderSpeed(a)}</TableCell>
                 <TableCell>{renderCredits(a)}</TableCell>
                 <TableCell>
