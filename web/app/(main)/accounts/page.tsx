@@ -135,6 +135,19 @@ const DEFAULT_PAGE_SIZE: PageSize = PAGE_SIZE_OPTIONS[0];
 const PAGE_SIZE_STORAGE_KEY = 'wb.accounts.page-size';
 
 /**
+ * 账号行上三个运维图标是否显示：**刷新 Token** / **单号刷新积分** / **不参与定时任务**。
+ *
+ * 2026-12-02 按用户要求隐藏图标 —— 注意是**只隐藏图标，不动功能**：
+ * 后端的 `accountApi.refresh` / `refreshOneCredits` / `setSkipTasks` 三个接口、
+ * 权限校验、`skip_tasks` 状态位与它在别处（徽章、「不参与任务」标记）的显示
+ * 全部照旧，只是这行不再给出入口。想恢复显示，把这里改回 `true` 即可。
+ *
+ * 用常量而不是删代码：这三个动作是排查期才用得到的（尤其「刷新 Token」，
+ * 平时自动续期就够了），删掉的话下次要查问题还得从 git 历史里翻。
+ */
+const SHOW_ACCOUNT_MAINTENANCE_ICONS = false;
+
+/**
  * localStorage 里可能是任意脏数据（手改过、旧版本写的），必须过白名单才敢用：
  * 直接 `Number()` 一个 `"abc"` 会得到 NaN，`paginate` 拿 NaN 算页数会整页空掉。
  */
@@ -1698,25 +1711,28 @@ export default function AccountsPage() {
         </Button>
         {/* 不参与定时任务（issue #437）：只停任务、不退池。企业账号不支持签到
             （上游恒 400/10001），「临时停用」会把转发一起停掉，这个开关才是
-            「保留转发、静音任务」的那一档。写的是上游 auth 文件，改完重载生效。 */}
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 rounded-md"
-          title={a.skip_tasks ? t('accounts.skipTasksDisable') : t('accounts.skipTasksEnable')}
-          disabled={busy}
-          onClick={() => run(
-            a.file,
-            () => accountApi.setSkipTasks(a.file, a.skip_tasks !== true, groupId),
-            a.skip_tasks ? t('accounts.skipTasksSavedOff') : t('accounts.skipTasksSavedOn'),
-          )}
-        >
-          <ListX
-            className={
-              'h-3.5 w-3.5 ' + (a.skip_tasks ? 'text-primary' : '')
-            }
-          />
-        </Button>
+            「保留转发、静音任务」的那一档。写的是上游 auth 文件，改完重载生效。
+            图标由 SHOW_ACCOUNT_MAINTENANCE_ICONS 控制是否显示（当前隐藏，见常量注释）。 */}
+        {SHOW_ACCOUNT_MAINTENANCE_ICONS && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 rounded-md"
+            title={a.skip_tasks ? t('accounts.skipTasksDisable') : t('accounts.skipTasksEnable')}
+            disabled={busy}
+            onClick={() => run(
+              a.file,
+              () => accountApi.setSkipTasks(a.file, a.skip_tasks !== true, groupId),
+              a.skip_tasks ? t('accounts.skipTasksSavedOff') : t('accounts.skipTasksSavedOn'),
+            )}
+          >
+            <ListX
+              className={
+                'h-3.5 w-3.5 ' + (a.skip_tasks ? 'text-primary' : '')
+              }
+            />
+          </Button>
+        )}
         {/* 临时停用 / 启用（issue #21、#45）。放在最前：它是最轻的「止血」动作——
             某个号在拖后腿（一直失败、触发风控）时，先停用它比删掉更合适
             （删除会丢凭证、只能重新扫码；停用是可逆的）。 */}
@@ -1769,18 +1785,26 @@ export default function AccountsPage() {
                                  t('accounts.testDone'))}>
               <Zap className="h-3.5 w-3.5" />
             </Button>
-            <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md" title={t('accounts.refreshToken')} disabled={busy}
-              onClick={() => run(a.file, () => accountApi.refresh(a.file, groupId),
-                                 t('accounts.refreshDone'))}>
-              <KeyRound className="h-3.5 w-3.5" />
-            </Button>
-            {/* 单号刷新积分（issue #432）：账号多时只想更新这一个号的余额，
-                不必为它把整池都打一遍上游。 */}
-            <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md"
-              title={t('accounts.refreshOneCredits')} disabled={busy}
-              onClick={() => void refreshOneCredits(a.file)}>
-              <Coins className="h-3.5 w-3.5" />
-            </Button>
+            {/* 「刷新 Token」「单号刷新积分」两个图标由 SHOW_ACCOUNT_MAINTENANCE_ICONS
+                控制是否显示（当前隐藏）。后端接口 accountApi.refresh /
+                refreshOneCredits 与顶部那排「一键刷新令牌」「刷新积分」按钮都还在，
+                这里只是不再给单号入口。 */}
+            {SHOW_ACCOUNT_MAINTENANCE_ICONS && (
+              <>
+                <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md" title={t('accounts.refreshToken')} disabled={busy}
+                  onClick={() => run(a.file, () => accountApi.refresh(a.file, groupId),
+                                     t('accounts.refreshDone'))}>
+                  <KeyRound className="h-3.5 w-3.5" />
+                </Button>
+                {/* 单号刷新积分（issue #432）：账号多时只想更新这一个号的余额，
+                    不必为它把整池都打一遍上游。 */}
+                <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md"
+                  title={t('accounts.refreshOneCredits')} disabled={busy}
+                  onClick={() => void refreshOneCredits(a.file)}>
+                  <Coins className="h-3.5 w-3.5" />
+                </Button>
+              </>
+            )}
           </>
         )}
         {!paused && hasClearableState && (
