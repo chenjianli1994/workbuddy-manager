@@ -1820,19 +1820,19 @@ export default function AccountsPage() {
                                  t('accounts.testDone'))}>
               <Zap className="h-3.5 w-3.5" />
             </Button>
-            {/* 「刷新 Token」「单号刷新积分」两个图标由 SHOW_ACCOUNT_MAINTENANCE_ICONS
-                控制是否显示（当前隐藏）。后端接口 accountApi.refresh /
-                refreshOneCredits 与顶部那排「一键刷新令牌」「刷新积分」按钮都还在，
-                这里只是不再给单号入口。 */}
+            {/* 「续期凭证」= 单号真实续期 accessToken（accountApi.refresh →
+                POST /api/accounts/{file}/refresh）。2026-12-09 从维护图标组里放出来常显：
+                掉线号换了凭证之后最常要点的就是这一步。 */}
+            <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md" title={t('accounts.refreshToken')} disabled={busy}
+              onClick={() => run(a.file, () => accountApi.refresh(a.file, groupId),
+                                 t('accounts.refreshDone'))}>
+              <KeyRound className="h-3.5 w-3.5" />
+            </Button>
+            {/* 「单号刷新积分」（issue #432：账号多时只想更新这一个号的余额，不必
+                为它把整池都打一遍上游）仍由 SHOW_ACCOUNT_MAINTENANCE_ICONS 控制，
+                当前隐藏——accountApi.refreshOneCredits 与顶部「刷新积分」按钮都还在。 */}
             {SHOW_ACCOUNT_MAINTENANCE_ICONS && (
               <>
-                <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md" title={t('accounts.refreshToken')} disabled={busy}
-                  onClick={() => run(a.file, () => accountApi.refresh(a.file, groupId),
-                                     t('accounts.refreshDone'))}>
-                  <KeyRound className="h-3.5 w-3.5" />
-                </Button>
-                {/* 单号刷新积分（issue #432）：账号多时只想更新这一个号的余额，
-                    不必为它把整池都打一遍上游。 */}
                 <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md"
                   title={t('accounts.refreshOneCredits')} disabled={busy}
                   onClick={() => void refreshOneCredits(a.file)}>

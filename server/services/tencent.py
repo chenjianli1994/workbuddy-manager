@@ -1404,7 +1404,9 @@ def _package_expiry(item: dict) -> int | None:
     return int(naive.replace(tzinfo=_PACKAGE_END_TZ).timestamp())
 
 
-async def probe_account(auth: dict, model: str = 'glm-5.2') -> tuple[bool, str]:
+# 探测用的模型固定 deepseek-v4.1-flash：面板日常跑的就是它，拿一个号本来就没开通的模型去测「通不通」
+# 会得出与真实使用无关的结论。2026-12-08 由 glm-5.2 改来；调用方 credcheck.verify 不传 model，全靠这个默认值。
+async def probe_account(auth: dict, model: str = 'deepseek-v4.1-flash') -> tuple[bool, str]:
     """以最小**流式**对话请求探测账号可用性。
 
     必须用流式：上游强制要求 stream=true，非流式会返回
