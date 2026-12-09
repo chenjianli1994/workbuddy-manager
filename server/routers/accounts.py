@@ -1182,6 +1182,17 @@ async def auth_poll(
         str(result.get('uid', '')), str(result.get('nickname', '')),
         'add', code in (0, 10001), code, message,
     )
+    # 签到成功后立刻观测一次余额，让这笔收益当场就有落账的观测点。
+    # 少了这一步，「签到前那次观测失败（401）、签到后才恢复」的号会基线断层：
+    # 那笔积分已经在余额里，下一次观测对比出来的增量是 0，收益永远进不了
+    # 「今日 +N」流水（2026-12-09 海绵宝宝的菠萝屋就是如此，见 credits._backfill_today）。
+    if code in (0, 10001):
+        try:
+            await creditsvc.get_credits(
+                auth_probe, force=True, nickname=str(result.get('nickname', '')),
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
     # 供给（签到 / trial）做完了才允许重试时跳过它们 —— 标记要在**动副作用之前**
     # 落位，否则「签到成功但标记没写」的窗口里重试仍会重跑一次。

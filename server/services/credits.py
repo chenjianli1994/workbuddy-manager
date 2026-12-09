@@ -163,7 +163,12 @@ def record_balance(uid: str, nickname: str, credits: int | float | None,
     _save_snapshot(snap)
 
     if prev is None:
-        return None
+        # 基线缺失：首次观测，或该号一整天查不到余额（401 / 一直失败）导致快照
+        # 停在更早的一天。这条路径原来直接 return None —— 结果是「签到成功、
+        # 积分也确实进了余额，但『今日 +N』永远显示 +0」：下一次观测对比出来的
+        # 增量是 0，那笔收益再也没有入账的机会。
+        # 改为按积分包的到账时刻补记「今天到账」的部分（见 _backfill_today）。
+        return _backfill_today(uid, nickname, packages, now)
 
     # 1) 同一到期桶的余额下降是消费。补充额度只计增加的部分。
     income = 0
@@ -212,6 +217,67 @@ def record_balance(uid: str, nickname: str, credits: int | float | None,
         })
     db.add_task_logs(logs)
     return income or None
+
+
+def _backfill_today(
+    uid: str, nickname: str, packages: list[list[int]] | None, now: int,
+) -> int | None:
+    """基线缺失时，按积分包的**到账时刻**补记「今天到账」的部分。
+
+    为什么需要这条兜底：正常流水靠「这次观测 vs 上次观测」比对得出（`record_balance`
+    的第 1 条路径），前提是签到前必须有一次**成功**观测做基线。号在 401 状态下
+    整天查不到余额时，基线停在更早的一天，重登 + 自动签到成功那一刻那笔积分已经
+    在余额里了 —— 下一次观测对比出来的增量是 0，这笔收益就永远进不了流水。
+
+    现场（2026-12-09 海绵宝宝的菠萝屋）：09:01 签到 401，21:49 重登时自动签到
+    成功并到账 100（`created=21:49:01`），但「今日 +N」一直显示 +0，因为上午那次
+    失败让基线断层，而 `prev is None` 分支直接放弃了记账。
+
+    去重键用 `pkg-created` 前缀，与 `pkg-delta` 区分开：同一天先后走两条路径时
+    （先补记、之后又来一次正常观测）不会重复入账 —— 前提是包的金额与时刻没变。
+    """
+    if not packages:
+        return None
+    # 本地 0 点用 now 自己算，不走 db.day_start_ts()：那个函数读 time.time()，
+    # 而调用方（含测试）会把 credits.time.time patch 成固定值来复现「同一秒内
+    # 连续上调」的场景，跟着它算会得到 1970 年、mktime 在 Windows 上直接溢出。
+    now_dt = datetime.datetime.fromtimestamp(now)
+    try:
+        day_start = int(datetime.datetime(
+            now_dt.year, now_dt.month, now_dt.day).timestamp())
+    except (OverflowError, OSError, ValueError):
+        # 时钟明显异常（1970 附近，Windows 的 mktime/timestamp 会溢出）。
+        # 调用方把 credits.time.time 钉成固定值来复现「同一秒内连续上调」时会走到这，
+        # 此时「今天」无从判断，补记直接放弃比记错一天安全。
+        return None
+    # 今天已经记过流水的号不再补记 —— 补记是兜底，宁可漏也不重复：
+    # 同期正常路径（pkg-delta）已经记过的收益，再补一遍会让「今日 +N」虚高。
+    if db.credit_gains_since(day_start).get(uid):
+        return None
+    income = 0
+    logs: list[dict] = []
+    for at, amount, created in packages:
+        if amount <= 0 or amount > _MAX_DELTA:
+            continue
+        # created 是上游到账时刻；取不到（0）或落在未来都不算「今天到账」。
+        if not day_start <= created <= now:
+            continue
+        income += amount
+        due = datetime.datetime.fromtimestamp(at).strftime('%m-%d %H:%M')
+        logs.append({
+            'ts': created,
+            'uid': uid,
+            'kind': 'credit',
+            'level': 'credit',
+            'credits': amount,
+            'message': f'积分包 +{amount}（{due} 到期 · 补记）'
+                       + (f' · {nickname}' if nickname else ''),
+            'dedup_key': f'credit|{uid}|pkg-created|{created}|{at}|{amount}',
+        })
+    if not logs:
+        return None
+    db.add_task_logs(logs)
+    return income
 
 
 def today_gains() -> dict[str, int]:
