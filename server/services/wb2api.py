@@ -107,18 +107,17 @@ def phone_from_token(access_token: str) -> str:
 
 
 def display_nickname(nickname: str, access_token: str) -> str:
-    """界面要展示的账号名：打码手机号还原成完整号码，其余原样返回。
+    """界面要展示的账号名：JWT 里能取到 11 位手机号就用手机号，否则保留原昵称。
 
-    只处理「昵称本身是打码手机号」这一种情况（含 `****`）。用户自己设的昵称
-    （「岁月静好」）、完整手机号、邮箱都不动 —— 那些本来就没有打码。
+    2026-12-12 起不再只处理打码值（`150****9915`）：用户要的是「一眼看出是哪个号」，
+    自定义昵称（「皮娃子」「海绵宝宝的菠萝屋」）同样看不出号码，改成只要有手机号就显示
+    手机号。取不到手机号（国际版邮箱、未设昵称的其它形态）时保留原昵称 —— 绝不能让
+    邮箱或任意字符串顶上去。
+
+    备注（remark）不受影响：那是另一列，由用户自己填，不该被号码覆盖。
     """
     nick = str(nickname or '').strip() or '未命名'
-    if '****' in nick:
-        phone = phone_from_token(access_token)
-        if phone:
-            return phone
-    return nick
-
+    return phone_from_token(access_token) or nick
 
 def set_account_proxy(filename: str, proxy: str, auth_dir: Path | None = None) -> dict:
     """只更新线路，保留凭据及其他字段；写入复用账号文件的原子替换。"""

@@ -4,7 +4,8 @@
 号码只在 accessToken 的 JWT 载荷里（`preferred_username`）。凭证文件里存的也是
 打码值，所以面板一路显示打码，用户没法从界面认出这是哪个号。
 
-这里验证三条边界：只还原真打码的、自定义昵称/邮箱/完整号码一律不动。
+这里验证边界：能取到 11 位手机号就显示手机号（打码值与自定义昵称都算），
+取不到时保留原昵称（邮箱、完整号码、无令牌）。
 """
 from __future__ import annotations
 
@@ -49,7 +50,7 @@ class PhoneFromTokenTest(unittest.TestCase):
 
 
 class DisplayNicknameTest(unittest.TestCase):
-    """display_nickname 只动「昵称本身是打码手机号」这一种。"""
+    """display_nickname：令牌里有手机号就用它，否则保留原昵称。"""
 
     PHONE_TOKEN = _jwt({'preferred_username': '19519750954'})
 
@@ -57,11 +58,22 @@ class DisplayNicknameTest(unittest.TestCase):
         self.assertEqual(
             wb2api.display_nickname('195****0954', self.PHONE_TOKEN), '19519750954')
 
-    def test_custom_nickname_untouched(self) -> None:
-        """用户自己设的昵称不含 `****`，原样返回（哪怕令牌里有手机号）。"""
-        for nick in ('岁月静好', '皮娃子', '姐姐1'):
+    def test_custom_nickname_becomes_phone(self) -> None:
+        """用户自己设的昵称也换成手机号 —— 昵称看不出是哪个号。
+
+        2026-12-12 用户要求：列表里「皮娃子」「海绵宝宝的菠萝屋」这类自定义昵称
+        同样要显示手机号，否则一排号只认得出头像首字。
+        """
+        for nick in ('岁月静好', '皮娃子', '姐姐1', '海绵宝宝的菠萝屋'):
             with self.subTest(nick=nick):
-                self.assertEqual(wb2api.display_nickname(nick, self.PHONE_TOKEN), nick)
+                self.assertEqual(
+                    wb2api.display_nickname(nick, self.PHONE_TOKEN), '19519750954')
+
+    def test_custom_nickname_kept_when_no_phone(self) -> None:
+        """取不到手机号时自定义昵称原样保留，不能被空串吞掉。"""
+        for nick in ('岁月静好', '皮娃子'):
+            with self.subTest(nick=nick):
+                self.assertEqual(wb2api.display_nickname(nick, ''), nick)
 
     def test_full_phone_untouched(self) -> None:
         self.assertEqual(
@@ -72,7 +84,7 @@ class DisplayNicknameTest(unittest.TestCase):
         self.assertEqual(wb2api.display_nickname('a@gmail.com', tok), 'a@gmail.com')
 
     def test_masked_but_no_phone_keeps_original(self) -> None:
-        """令牌里取不到完整号码时保留打码值 —— 退回打码总比显示「未命名」强。"""
+        """令牌里取不到完整号码时保留原值（打码值或自定义昵称）。"""
         self.assertEqual(wb2api.display_nickname('195****0954', ''), '195****0954')
         tok = _jwt({'preferred_username': 'a@gmail.com'})
         self.assertEqual(wb2api.display_nickname('195****0954', tok), '195****0954')

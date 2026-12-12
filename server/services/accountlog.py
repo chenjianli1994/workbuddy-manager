@@ -156,6 +156,9 @@ def _parse_docker_ts(raw: str) -> int | None:
 
 _ACCT_UID8_TAIL = re.compile(r'\(([0-9a-f]{8})\)\s*$')
 
+# 认得的「账号名」只有 11 位大陆手机号；邮箱、用户名之类不进映射（见 _phone_map）。
+_MOBILE_RE = re.compile(r'1[3-9]\d{9}')
+
 # uid8 → 完整手机号，60 秒缓存。
 #
 # 为什么要这张表：上游日志里打的是**腾讯返回的昵称**，而「没设过昵称」的号拿到
@@ -194,8 +197,9 @@ def _phone_map() -> dict[str, str]:
         for acct in accounts:
             uid8 = str(acct.get('uid') or '')[:8]
             nick = str(acct.get('nickname') or '').strip()
-            # 只收「已经还原成完整号码」的：仍是打码值的记了也没用
-            if uid8 and nick and '****' not in nick:
+            # 只收 11 位手机号：邮箱、用户名不是「号」的身份，拿它覆盖用户填的昵称
+            # 只会在日志页造出更认不出的名字（见 _normalize_account 的注释）。
+            if uid8 and _MOBILE_RE.fullmatch(nick):
                 found[uid8] = nick
 
     _phone_by_uid8 = found
@@ -213,19 +217,19 @@ def _normalize_account(raw: str) -> str:
     里），但实测有构建/日志路径会这么打，所以顺手容错：见到前缀就剥掉。
     两者最后都交给数据库按 64 字符清洗。
 
-    最后一件事：昵称若是**打码手机号**（`150****9915(71fe70be)`），按 uid8 换成
-    完整号码 —— 否则日志页、统计页显示的名字和账号页对不上。取不到映射就原样保留，
-    打码值总比空着强。
+    最后一件事：**只要这个号有手机号，就按 uid8 换成手机号**（`150****9915(71fe70be)`
+    与 `皮娃子(7940ea0e)` 都会变成 `19519750954(...)` / `18106589206(...)`）——
+    否则日志页、统计页显示的名字和账号页对不上。2026-12-12 之前只还原打码值，
+    结果自定义昵称的号在两个页面显示两种名字。取不到映射就原样保留。
     """
     value = raw.strip()
     if value.lower().startswith('uid='):
         value = value[4:].strip()
-    if '****' in value:
-        tail = _ACCT_UID8_TAIL.search(value)
-        if tail:
-            full = _phone_map().get(tail.group(1))
-            if full:
-                return f'{full}({tail.group(1)})'
+    tail = _ACCT_UID8_TAIL.search(value)
+    if tail:
+        full = _phone_map().get(tail.group(1))
+        if full:
+            return f'{full}({tail.group(1)})'
     return value
 
 

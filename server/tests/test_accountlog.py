@@ -642,7 +642,7 @@ class ListAccountsCallsTodayTest(unittest.TestCase):
         self.assertIsNone(row['last_called'])
         self.assertEqual(row['calls_today'], 0)
 class UnmaskAccountTest(unittest.TestCase):
-    """打码昵称按 uid8 换成完整号码。
+    """账号名按 uid8 换成手机号（打码值与自定义昵称都换）。
 
     上游日志里打的是**腾讯返回的昵称**，而「没设过昵称」的号拿到的就是打码
     手机号（`150****9915`）。不还原的话，日志页与统计页显示的名字跟账号页
@@ -656,13 +656,25 @@ class UnmaskAccountTest(unittest.TestCase):
             self.assertEqual(accountlog._normalize_account('150****9915(71fe70be)'),
                              '15057369915(71fe70be)')
 
-    def test_custom_nickname_untouched(self) -> None:
-        """自己设了昵称的号没有 `****`，一个字符都不该动。"""
+    def test_custom_nickname_becomes_phone(self) -> None:
+        """自定义昵称也换成手机号 —— 两个页面必须显示同一套名字。
+
+        2026-12-12 之前这里只还原打码值，于是「岁月静好」在日志页、手机号在账号页，
+        排查时要对半天才发现是同一个号。
+        """
         from server.services import accountlog
         with mock.patch.object(accountlog, '_phone_map',
                                return_value={'87075f93': '13800000000'}):
             self.assertEqual(accountlog._normalize_account('岁月静好(87075f93)'),
-                             '岁月静好(87075f93)')
+                             '13800000000(87075f93)')
+
+    def test_mapping_without_phone_keeps_original(self) -> None:
+        """映射表里只有手机号（`_phone_map` 就这么过滤），查不到就原样保留。"""
+        from server.services import accountlog
+        with mock.patch.object(accountlog, '_phone_map',
+                               return_value={'87075f93': '13800000000'}):
+            self.assertEqual(accountlog._normalize_account('皮娃子(c0d7e142)'),
+                             '皮娃子(c0d7e142)')
 
     def test_no_mapping_keeps_masked(self) -> None:
         """查不到映射时保留打码值 —— 打码总比空着强（留空会让整行失去账号）。"""
