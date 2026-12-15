@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import re
 import time
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .. import db, keysvc, security
 from ..services import accountlog
@@ -100,6 +101,8 @@ def list_logs(
     status: str | None = None,
     ip: str | None = None,
     days: int | None = None,
+    from_ts: Annotated[int | None, Query(alias='from')] = None,
+    to_ts: Annotated[int | None, Query(alias='to')] = None,
     realm: str | None = None,
     account: str | None = None,
     user: dict = Depends(security.current_user),
@@ -126,6 +129,13 @@ def list_logs(
         d = min(3650, max(1, int(days)))
         where.append('l.ts >= ?')
         args.append(int(time.time()) - d * 86400)
+    # 显式时间窗（issue #531，epoch 秒，闭区间）：与 days 可叠加，最终取交集。
+    if from_ts is not None:
+        where.append('l.ts >= ?')
+        args.append(int(from_ts))
+    if to_ts is not None:
+        where.append('l.ts <= ?')
+        args.append(int(to_ts))
     if key_id and key_id not in ('all', ''):
         # 非数字会 int() 抛错 → 500。这里显式拦成 400，避免用非法输入探测
         try:
