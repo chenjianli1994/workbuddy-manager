@@ -1762,25 +1762,38 @@ def read_container_logs(limit: int = 200, timestamps: bool = True,
     `WB2API_CHAT_LOG_FILE`：上游把对话行写 stdout、业务行写 stderr，原生模式两者
     是两个文件。Docker 模式忽略它 —— `docker logs` 本来就把两路合并在一起。
     """
-    if container is None and config.WB2API_MODE == 'native':
-        # `path` 优先（官方 v2.11.4 起的调用方式）；否则按 `stream` 选本机惯用的
-        # stdout/stderr 两个文件 —— 两者指向同一批文件，`stream='out'` 与
-        # `path=WB2API_CHAT_LOG_FILE` 等价。
+    if container is None and config.WB2API_MODE in ('native', 'systemd'):
         # 取 `WB2API_CHAT_LOG_FILE` 这个**官方名**而不是模块级别名
         # `WB2API_LOG_OUT_FILE`：别名是 import 时一次性绑定的常量，测试或运行时
         # 改了 `config.WB2API_CHAT_LOG_FILE` 它不会跟着变（表现为「读的还是老路径」）。
         chat_log = getattr(config, 'WB2API_CHAT_LOG_FILE', None) or config.WB2API_LOG_OUT_FILE
-        source = path or (chat_log if stream == 'out' else config.WB2API_LOG_FILE)
-        try:
-            count = max(1, min(5000, limit))
-            # mtime 取**实际读的那个文件**：请求表在 stdout，拿 stderr 的 mtime
-            # 当锚点会整体偏掉（两个流不是同一时刻写的）。
-            mtime = source.stat().st_mtime
-            with source.open('r', encoding='utf-8', errors='replace') as fh:
-                lines = [ln.rstrip('\r\n') for ln in deque(fh, maxlen=count) if ln.strip()]
-            return (lines, mtime) if with_mtime else lines
-        except Exception:  # noqa: BLE001
-            return ([], None) if with_mtime else []
+        if config.WB2API_MODE == 'native':
+            # `path` 优先（官方 v2.11.4 起的调用方式）；否则按 `stream` 选本机惯用的
+            # stdout/stderr 两个文件 —— 两者指向同一批文件，`stream='out'` 与
+            # `path=WB2API_CHAT_LOG_FILE` 等价。
+            source = path or (chat_log if stream == 'out' else config.WB2API_LOG_FILE)
+            use_file = True
+        else:
+            # systemd unit 若把 stdout/stderr 重定向到文件（StandardOutput=append:...），
+            # journal 里只有 systemd 自己的启停行、没有 chat 行；文件存在且非空时优先读
+            # 文件（issue #539），否则再回退 journalctl。
+            source = path or config.WB2API_LOG_FILE
+            try:
+                use_file = source.is_file() and source.stat().st_size > 0
+            except OSError:
+                use_file = False
+        if use_file:
+            try:
+                count = max(1, min(5000, limit))
+                # mtime 取**实际读的那个文件**：请求表在 stdout，拿 stderr 的 mtime
+                # 当锚点会整体偏掉（两个流不是同一时刻写的）。
+                mtime = source.stat().st_mtime
+                with source.open('r', encoding='utf-8', errors='replace') as fh:
+                    lines = [ln.rstrip('\r\n') for ln in deque(fh, maxlen=count) if ln.strip()]
+                return (lines, mtime) if with_mtime else lines
+            except Exception:  # noqa: BLE001
+                if config.WB2API_MODE == 'native':
+                    return ([], None) if with_mtime else []
 
     import subprocess
 
@@ -1811,7 +1824,10 @@ def read_container_logs(limit: int = 200, timestamps: bool = True,
 # 而带冒号的 `+00:00` 只在别的工具里常见。两种都收，否则 systemd 部署下**每一行**
 # 都匹配不上、日志静默为空 —— 账号回填与任务日志会一起失效，且没有任何报错。
 _JOURNAL_LINE = re.compile(
-    r'^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?)[+-]00:?00\s+[^\s:]+(?:\[\d+\])?:\s?(.*)$')
+    # journalctl short-iso-precise 实际带主机名字段：`<ts> <host> <ident>:`；
+    # 某些输出/测试夹具没有 host（`<ts> <ident>:`）。两者都兼容（issue #539）。
+    r'^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?)[+-]00:?00\s+'
+    r'(?:\S+\s+)?[^\s:]+(?:\[\d+\])?:\s?(.*)$')
 
 
 # LogNamespace（systemd 236+）会把某个 unit 的日志写进独立 journal namespace：
@@ -2125,6 +2141,11 @@ def _sanitize_section(section: str, incoming: dict) -> dict:
                     '粘进来了。正文请先写进一个文件，再填它的路径'
                 )
             out[key] = val.strip()
+        elif section == 'pool' and key == 'cross_realm':
+            val = str(raw or '').strip().lower() or 'off'
+            if val not in ('off', 'merge', 'cn_first'):
+                raise ValueError('pool.cross_realm 只能是 off、merge 或 cn_first')
+            out[key] = val
         elif section == 'pool' and key == 'expiring_soon':
             # 快过期积分窗口（上游 2026-09-14 新增）：选号时优先消耗窗口内到期的
             # 积分。语义与普通时长不同——**空串或 "0" 表示禁用分桶**，不是非法值，
