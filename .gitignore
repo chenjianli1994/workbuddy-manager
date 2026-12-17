@@ -143,3 +143,5 @@ start-all.cmd
 stop-all.cmd
 dev/.weight-task
 dev/.shots-weight-task
+# Windows 桌面端一键切换的验证截图（本机证据，不入库）
+shot-*.png
