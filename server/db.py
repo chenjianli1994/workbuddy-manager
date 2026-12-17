@@ -1848,6 +1848,24 @@ def _pick_account_row(rows, total_ms, tok: int | None = None):
     return scored[0][1]
 
 
+def _model_variants(model: str) -> list[str]:
+    """同一个模型在「上游日志」与「面板请求日志」里的两种写法。
+
+    上游自 0080 跨域负载均衡起，日志的模型列会带 realm 前缀（`cn:deepseek-v4.1-flash`
+    / `global:xxx`），而面板 `request_logs.model` 记的是调用方传来的裸名。只按原样
+    比就一条也对不上 —— 表现是账号列恒空、本日调用恒 0，且不报任何错。
+
+    前缀只认 `cn` / `global` 两个已知 realm；其它含冒号的模型名（如第三方
+    `vendor:model`）原样保留，不做猜测。
+    """
+    names = [model]
+    if ':' in model:
+        head, tail = model.split(':', 1)
+        if head in ('cn', 'global') and tail and tail not in names:
+            names.append(tail)
+    return names
+
+
 def _account_candidates(conn: sqlite3.Connection, ts: int, model: str, *,
                         no_account: bool = False, scope: str = '',
                         scope_args: tuple = ()) -> list[sqlite3.Row]:
@@ -1860,11 +1878,13 @@ def _account_candidates(conn: sqlite3.Connection, ts: int, model: str, *,
     `scope` / `scope_args` 是多上游分组限定：只在那套号池的密钥所产生的
     行里匹配。单分组部署传空串，SQL 与原来一致。
     """
+    names = _model_variants(model)
+    ph = ','.join('?' * len(names))
     return conn.execute(
         'SELECT r.id, r.account, r.latency_ms, r.completion_tokens, ABS(r.ts - ?) AS distance '
         'FROM request_logs r '
         'WHERE COALESCE(r.account_expected, 1) = 1 '
-        '  AND r.ts BETWEEN ? AND ? AND (r.mapped_model = ? OR r.model = ?) '
+        f'  AND r.ts BETWEEN ? AND ? AND (r.mapped_model IN ({ph}) OR r.model IN ({ph})) '
         + ('  AND r.account IS NULL AND COALESCE(r.status, 0) <> 200 '
            if no_account else '')
         + scope
@@ -1874,7 +1894,7 @@ def _account_candidates(conn: sqlite3.Connection, ts: int, model: str, *,
           '                  WHERE a.request_log_id = r.id) '
         # 并列候选可能超过 2 条（同一秒 3 条并发），取够再消歧。
         'ORDER BY distance, r.id LIMIT 8',
-        (ts, ts - _ACCOUNT_MATCH_WINDOW, ts + _ACCOUNT_MATCH_WINDOW, model, model,
+        (ts, ts - _ACCOUNT_MATCH_WINDOW, ts + _ACCOUNT_MATCH_WINDOW, *names, *names,
          *scope_args),
     ).fetchall()
 
@@ -1891,18 +1911,20 @@ def _lagging_row(conn: sqlite3.Connection, ts: int, model: str, tok: int,
     if not isinstance(total_ms, int) or isinstance(total_ms, bool) or total_ms <= 0:
         return None
     start = ts - total_ms / 1000
+    names = _model_variants(model)
+    ph = ','.join('?' * len(names))
     rows = conn.execute(
         'SELECT r.id, r.account, r.latency_ms, r.ts, r.completion_tokens '
         'FROM request_logs r '
         'WHERE COALESCE(r.account_expected, 1) = 1 AND r.account IS NULL '
         '  AND r.completion_tokens = ? '
-        '  AND r.ts BETWEEN ? AND ? AND (r.mapped_model = ? OR r.model = ?) '
+        f'  AND r.ts BETWEEN ? AND ? AND (r.mapped_model IN ({ph}) OR r.model IN ({ph})) '
         # 开始时刻（本端 = ts − latency）与上游对得上：token 数撞巧的别的请求过不了这一条
         '  AND r.ts - COALESCE(r.latency_ms, 0) / 1000.0 BETWEEN ? AND ? '
         '  AND NOT EXISTS (SELECT 1 FROM request_account_matches a '
         '                  WHERE a.request_log_id = r.id) '
         'ORDER BY ABS(r.ts - ?), r.id LIMIT 2',
-        (tok, ts - _ACCOUNT_MATCH_WINDOW, ts + _ACCOUNT_LAG_WINDOW, model, model,
+        (tok, ts - _ACCOUNT_MATCH_WINDOW, ts + _ACCOUNT_LAG_WINDOW, *names, *names,
          start - _START_SLACK, start + _START_SLACK, ts),
     ).fetchall()
     return rows[0] if len(rows) == 1 else None
