@@ -1848,22 +1848,23 @@ def _pick_account_row(rows, total_ms, tok: int | None = None):
     return scored[0][1]
 
 
-def _model_variants(model: str) -> list[str]:
-    """同一个模型在「上游日志」与「面板请求日志」里的两种写法。
+def _account_model_queries(model: str) -> Iterable[tuple[str, tuple[str, ...]]]:
+    """按优先级生成固定 SQL 条件和绑定值，普通、延迟和无账号事件共用。
 
-    上游自 0080 跨域负载均衡起，日志的模型列会带 realm 前缀（`cn:deepseek-v4.1-flash`
-    / `global:xxx`），而面板 `request_logs.model` 记的是调用方传来的裸名。只按原样
-    比就一条也对不上 —— 表现是账号列恒空、本日调用恒 0，且不报任何错。
-
-    前缀只认 `cn` / `global` 两个已知 realm；其它含冒号的模型名（如第三方
-    `vendor:model`）原样保留，不做猜测。
+    v2.12.7 的限定国内版密钥会把裸名补成 cn:x 后转发，日志仍记 x。
+    带域事件只比对实际转发的名字：别名 x 可能指向 global:x，不能让 cn:x
+    通过原始请求名命中它。历史行没有映射名时才取原名。
     """
-    names = [model]
-    if ':' in model:
-        head, tail = model.split(':', 1)
-        if head in ('cn', 'global') and tail and tail not in names:
-            names.append(tail)
-    return names
+    if not model.startswith(('cn:', 'global:')):
+        # 无前缀事件沿用原来的别名兼容规则。
+        yield '(r.mapped_model = ? OR r.model = ?)', (model, model)
+        return
+    effective = "COALESCE(NULLIF(r.mapped_model, ''), r.model) = ?"
+    yield effective, (model,)
+    bare = model.partition(':')[2]
+    # 与网关补前缀的条件一致；空后缀和嵌套前缀不能触发回退。
+    if bare and bare == bare.strip() and ':' not in bare:
+        yield effective, (bare,)
 
 
 def _account_candidates(conn: sqlite3.Connection, ts: int, model: str, *,
@@ -1875,28 +1876,33 @@ def _account_candidates(conn: sqlite3.Connection, ts: int, model: str, *,
     （`mark_no_account_requests`）共用这一条候选规则，两种事件看到的「这是谁的
     请求」因此是同一批行；差别只在 `no_account` 多收紧的两条，见那边的说明。
 
-    `scope` / `scope_args` 是多上游分组限定：只在那套号池的密钥所产生的
-    行里匹配。单分组部署传空串，SQL 与原来一致。
+    模型名先按原始名字（含 `cn:` / `global:` 前缀）精确查；只有精确候选为 0 时
+    才去掉前缀按裸名回退。不能把两种名字放进同一次 OR 查询：同一秒里若同时有
+    `global:x` 和裸名 `x` 行，裸名行也会进入候选，`_pick_account_row()` 按耗时
+    消歧时可能把账号填到裸名行上（跨 realm 误配）。
+
+    `scope` / `scope_args` 是多上游分组限定：只在那套号池的密钥所产生的行里匹配。
     """
-    names = _model_variants(model)
-    ph = ','.join('?' * len(names))
-    return conn.execute(
-        'SELECT r.id, r.account, r.latency_ms, r.completion_tokens, ABS(r.ts - ?) AS distance '
-        'FROM request_logs r '
-        'WHERE COALESCE(r.account_expected, 1) = 1 '
-        f'  AND r.ts BETWEEN ? AND ? AND (r.mapped_model IN ({ph}) OR r.model IN ({ph})) '
-        + ('  AND r.account IS NULL AND COALESCE(r.status, 0) <> 200 '
-           if no_account else '')
-        + scope
-        # 已由事件明确关联的行不再占新事件的候选；消费检查仍阻止重放。
-        # 未建立关联的历史已填行保留，保护升级首次采集不串填。
-        + '  AND NOT EXISTS (SELECT 1 FROM request_account_matches a '
-          '                  WHERE a.request_log_id = r.id) '
-        # 并列候选可能超过 2 条（同一秒 3 条并发），取够再消歧。
-        'ORDER BY distance, r.id LIMIT 8',
-        (ts, ts - _ACCOUNT_MATCH_WINDOW, ts + _ACCOUNT_MATCH_WINDOW, *names, *names,
-         *scope_args),
-    ).fetchall()
+    for condition, args in _account_model_queries(model):
+        rows = conn.execute(
+            'SELECT r.id, r.account, r.latency_ms, r.completion_tokens, ABS(r.ts - ?) AS distance '
+            'FROM request_logs r '
+            'WHERE COALESCE(r.account_expected, 1) = 1 '
+            f'  AND r.ts BETWEEN ? AND ? AND {condition} '
+            + ('  AND r.account IS NULL AND COALESCE(r.status, 0) <> 200 '
+               if no_account else '')
+            # 已由事件明确关联的行不再占新事件的候选；消费检查仍阻止重放。
+            # 未建立关联的历史已填行保留，保护升级首次采集不串填。
+            + '  AND NOT EXISTS (SELECT 1 FROM request_account_matches a '
+              '                  WHERE a.request_log_id = r.id) '
+            + scope
+            # 并列候选可能超过 2 条（同一秒 3 条并发），取够再消歧。
+            + 'ORDER BY distance, r.id LIMIT 8',
+            (ts, ts - _ACCOUNT_MATCH_WINDOW, ts + _ACCOUNT_MATCH_WINDOW, *args, *scope_args),
+        ).fetchall()
+        if rows:
+            return rows
+    return []
 
 
 def _lagging_row(conn: sqlite3.Connection, ts: int, model: str, tok: int,
@@ -1907,28 +1913,40 @@ def _lagging_row(conn: sqlite3.Connection, ts: int, model: str, tok: int,
     日志的结束时刻晚几秒，±3 秒窗口够不着。token 数相等已经是很强的证据，再加
     开始时刻（上游 = 结束 − total，本端 = ts − latency）作旁证，排除 token 数撞巧
     的别的请求。只认还没回填、也没被事件占用的行。
+
+    模型名同样 exact-first：先按原始名字（含前缀）找，精确候选为 0 时才用裸名
+    回退，避免裸名行与精确带前缀行在同一窗口里竞争。
     """
     if not isinstance(total_ms, int) or isinstance(total_ms, bool) or total_ms <= 0:
         return None
     start = ts - total_ms / 1000
-    names = _model_variants(model)
-    ph = ','.join('?' * len(names))
-    rows = conn.execute(
-        'SELECT r.id, r.account, r.latency_ms, r.ts, r.completion_tokens '
-        'FROM request_logs r '
-        'WHERE COALESCE(r.account_expected, 1) = 1 AND r.account IS NULL '
-        '  AND r.completion_tokens = ? '
-        f'  AND r.ts BETWEEN ? AND ? AND (r.mapped_model IN ({ph}) OR r.model IN ({ph})) '
-        # 开始时刻（本端 = ts − latency）与上游对得上：token 数撞巧的别的请求过不了这一条
-        '  AND r.ts - COALESCE(r.latency_ms, 0) / 1000.0 BETWEEN ? AND ? '
-        '  AND NOT EXISTS (SELECT 1 FROM request_account_matches a '
-        '                  WHERE a.request_log_id = r.id) '
-        'ORDER BY ABS(r.ts - ?), r.id LIMIT 2',
-        (tok, ts - _ACCOUNT_MATCH_WINDOW, ts + _ACCOUNT_LAG_WINDOW, *names, *names,
-         start - _START_SLACK, start + _START_SLACK, ts),
-    ).fetchall()
-    return rows[0] if len(rows) == 1 else None
 
+    for condition, args in _account_model_queries(model):
+        rows = conn.execute(
+            'SELECT r.id, r.account, r.latency_ms, r.ts, r.completion_tokens '
+            'FROM request_logs r '
+            'WHERE COALESCE(r.account_expected, 1) = 1 AND r.account IS NULL '
+            '  AND r.completion_tokens = ? '
+            f'  AND r.ts BETWEEN ? AND ? AND {condition} '
+            # 开始时刻（本端 = ts − latency）与上游对得上：token 数撞巧的别的请求过不了这一条
+            '  AND r.ts - COALESCE(r.latency_ms, 0) / 1000.0 BETWEEN ? AND ? '
+            '  AND NOT EXISTS (SELECT 1 FROM request_account_matches a '
+            '                  WHERE a.request_log_id = r.id) '
+            'ORDER BY ABS(r.ts - ?), r.id LIMIT 2',
+            (tok, ts - _ACCOUNT_MATCH_WINDOW, ts + _ACCOUNT_LAG_WINDOW, *args,
+             start - _START_SLACK, start + _START_SLACK, ts),
+        ).fetchall()
+        if rows:
+            return rows[0] if len(rows) == 1 else None
+    return None
+
+
+def _account_event_id(entry: dict, ts: int, model: str, account: str) -> str:
+    """同一来源的同一条日志只能消费一次；兼容旧调用方的三字段条目。"""
+    event = entry.get('event_id') or json.dumps([ts, model, account], ensure_ascii=False)
+    return hashlib.sha256(
+        json.dumps([entry.get('source', ''), event], ensure_ascii=False).encode('utf-8'),
+    ).hexdigest()
 
 
 
@@ -1980,11 +1998,7 @@ def attach_request_accounts(entries: Iterable[dict], upstream_id: int | None = N
         else:
             scope = ' AND r.key_id IN (SELECT id FROM api_keys WHERE upstream_id = ?) '
             scope_args = (int(upstream_id),)
-        # 解析器提供包含原始时间戳和序号的事件标识；兼容旧调用方的三字段条目。
-        event = e.get('event_id') or json.dumps([ts, model, acct], ensure_ascii=False)
-        event_id = hashlib.sha256(
-            json.dumps([e.get('source', ''), event], ensure_ascii=False).encode('utf-8'),
-        ).hexdigest()
+        event_id = _account_event_id(e, ts, model, acct)
         try:
             with _lock:
                 conn = connect()
@@ -2045,8 +2059,8 @@ def mark_no_account_requests(entries: Iterable[dict]) -> int:
     请求一定经过了账号，上游不会把它记成 `-`，200 行却还没回填只说明它的事件
     还没处理到。
 
-    不写 `request_account_matches`：标记本身就让这一行退出候选（`account_expected`
-    不再是 1），事件不需要消费记录来防重放。
+    标记与事件消费同一事务提交。否则重复采集时精确行已退出候选，原来的事件
+    会继续标记相邻的裸名行，让它永远无法回填真实账号。
     """
     marked = 0
     for e in entries:
@@ -2059,20 +2073,26 @@ def mark_no_account_requests(entries: Iterable[dict]) -> int:
         if not model:
             continue
         try:
+            event_id = _account_event_id(e, ts, model, '-')
             with _lock:
-                rows = _account_candidates(connect(), ts, model, no_account=True)
-                row = _pick_account_row(rows, e.get('total_ms'))
-                if row is None:
-                    continue
                 conn = connect()
                 try:
-                    # WHERE 重复候选条件：只落在「仍未回填且本该有账号」的行上。
-                    marked += max(conn.execute(
-                        'UPDATE request_logs SET account_expected = 0 '
-                        'WHERE id = ? AND account IS NULL '
-                        'AND COALESCE(account_expected, 1) = 1',
-                        (row['id'],)).rowcount, 0)
+                    conn.execute('BEGIN IMMEDIATE')
+                    if conn.execute('SELECT 1 FROM request_account_matches WHERE event_id = ?',
+                                    (event_id,)).fetchone():
+                        conn.rollback()
+                        continue
+                    rows = _account_candidates(conn, ts, model, no_account=True)
+                    row = _pick_account_row(rows, e.get('total_ms'))
+                    if row is None:
+                        conn.rollback()
+                        continue
+                    conn.execute('UPDATE request_logs SET account_expected = 0 WHERE id = ?',
+                                 (row['id'],))
+                    conn.execute('INSERT INTO request_account_matches(event_id, request_log_id, ts) '
+                                 'VALUES(?, ?, ?)', (event_id, row['id'], ts))
                     conn.commit()
+                    marked += 1
                 except Exception:
                     # 同 execute()：抛错时 sqlite3 不会自动结束隐式事务，连接上
                     # 会留着写锁，之后所有写操作都变成 "database is locked"。
