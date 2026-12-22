@@ -30,6 +30,8 @@ import {
   TriangleAlert,
   ShieldCheck,
   ScanSearch,
+  Pause,
+  Play,
 } from 'lucide-react';
 import {useHeartbeat} from '@/lib/use-heartbeat';
 import {useAsyncAll} from '@/lib/use-async-data';
@@ -217,6 +219,12 @@ export default function AccountsPage() {
   /** 账号 × 模型主动探测（issue #270） */
   const [probeOpen, setProbeOpen] = useState(false);
   const [busyFile, setBusyFile] = useState<string | null>(null);
+  /**
+   * 批量选择（issue #553）：按 uid 记选中项——停用走改名回退时文件名会加
+   * `.disabled`，按文件名记会立刻失配；uid 在账号生命周期内稳定。
+   */
+  const [selectedUids, setSelectedUids] = useState<Set<string>>(new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
   /**
    * 列表的检索 / 状态筛选 / 排序 / 页码（P1-3）。
    *
@@ -688,6 +696,53 @@ export default function AccountsPage() {
     [filtered, page, pageSize],
   );
 
+  const pageUids = useMemo(() => Array.from(paged.rows, (a) => a.uid), [paged.rows]);
+  /** 当前选中且在列表里可见的账号（被删 / 被过滤掉的不计入）。 */
+  const selectedAccounts = useMemo(
+    () => visible.filter((a) => selectedUids.has(a.uid)),
+    [visible, selectedUids],
+  );
+  /** 当前筛选结果里已选中的数量——决定「选择全部筛选结果」按钮是否还需要出现。 */
+  const selectedFilteredCount = useMemo(
+    () => filtered.filter((a) => selectedUids.has(a.uid)).length,
+    [filtered, selectedUids],
+  );
+  const allPageSelected = pageUids.length > 0 && pageUids.every((uid) => selectedUids.has(uid));
+  const somePageSelected = !allPageSelected && pageUids.some((uid) => selectedUids.has(uid));
+
+  const toggleSelected = useCallback((uid: string) => {
+    setSelectedUids((prev) => {
+      const next = new Set(prev);
+      if (next.has(uid)) next.delete(uid);
+      else next.add(uid);
+      return next;
+    });
+  }, []);
+
+  /** 表头全选：只作用于当前页（与表头复选框的视觉范围一致）。 */
+  const togglePageSelected = useCallback(() => {
+    setSelectedUids((prev) => {
+      const next = new Set(prev);
+      const all = pageUids.length > 0 && pageUids.every((uid) => prev.has(uid));
+      for (const uid of pageUids) {
+        if (all) next.delete(uid);
+        else next.add(uid);
+      }
+      return next;
+    });
+  }, [pageUids]);
+
+  /** 选中当前筛选结果里的全部账号（跨页批量操作时不用一页页勾）。 */
+  const selectAllFiltered = useCallback(() => {
+    setSelectedUids((prev) => {
+      const next = new Set(prev);
+      filtered.forEach((a) => next.add(a.uid));
+      return next;
+    });
+  }, [filtered]);
+
+  const clearSelection = useCallback(() => setSelectedUids(new Set()), []);
+
   /**
    * 页码越界时在**渲染期**夹回来（删掉一个账号、或改筛选让条数变少就会越界）。
    *
@@ -719,6 +774,9 @@ export default function AccountsPage() {
       .catch(() => { if (alive) setManualOrder([]); });
     return () => { alive = false; };
   }, [groupId]);
+
+  /* 切换分组 / 版本就是换了一批账号：上一批的选中项不再有意义，直接清空。 */
+  useEffect(() => { setSelectedUids(new Set()); }, [groupId, realm]);
 
   const persistOrder = useCallback(async (order: string[]) => {
     try {
@@ -948,6 +1006,80 @@ export default function AccountsPage() {
     } finally {
       setBusyFile(null);
       restoreScroll(scrollY);
+    }
+  }
+
+  /** 批量停用 / 启用（issue #553）：后端逐账号执行，末尾只重载一次上游。 */
+  async function runBatchDisabled(disabled: boolean) {
+    const targets = [...selectedAccounts];
+    if (!targets.length || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      const r = await accountApi.batchSetDisabled(
+        targets.map((a) => a.file), disabled, groupId);
+      if (r.failed === 0) {
+        notify.ok(disabled
+          ? t('accounts.batchDisabledDone', {n: r.succeeded})
+          : t('accounts.batchEnabledDone', {n: r.succeeded}));
+        setSelectedUids(new Set());
+      } else {
+        const firstIdx = r.results.findIndex((x) => x.ok === false);
+        const first = firstIdx >= 0 ? r.results[firstIdx] : undefined;
+        notify.warn(
+          t('accounts.batchPartial'),
+          t('accounts.batchPartialDetail', {
+            ok: r.succeeded, failed: r.failed,
+            file: targets[firstIdx]?.file ?? first?.file ?? '',
+            message: first?.message ?? '',
+          }),
+        );
+        // 成功的已经处理完，只保留失败项，方便原地重试。
+        const failedUids = targets
+          .filter((_, i) => r.results[i]?.ok === false)
+          .map((a) => a.uid);
+        setSelectedUids(new Set(failedUids));
+      }
+      await reloadAll();
+      window.dispatchEvent(new Event('workbuddy-manager:accounts-changed'));
+    } catch (e) {
+      notify.err(errText(e));
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  /** 批量删除（issue #553）：不可逆，删除凭证文件；整批只重载一次上游。 */
+  async function runBatchDelete() {
+    const targets = [...selectedAccounts];
+    if (!targets.length || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      const r = await accountApi.batchRemove(targets.map((a) => a.file), groupId);
+      if (r.failed === 0) {
+        notify.ok(t('accounts.batchDeletedDone', {n: r.succeeded}));
+        setSelectedUids(new Set());
+      } else {
+        const firstIdx = r.results.findIndex((x) => x.ok === false);
+        const first = firstIdx >= 0 ? r.results[firstIdx] : undefined;
+        notify.warn(
+          t('accounts.batchPartial'),
+          t('accounts.batchPartialDetail', {
+            ok: r.succeeded, failed: r.failed,
+            file: targets[firstIdx]?.file ?? first?.file ?? '',
+            message: first?.message ?? '',
+          }),
+        );
+        const failedUids = targets
+          .filter((_, i) => r.results[i]?.ok === false)
+          .map((a) => a.uid);
+        setSelectedUids(new Set(failedUids));
+      }
+      await reloadAll();
+      window.dispatchEvent(new Event('workbuddy-manager:accounts-changed'));
+    } catch (e) {
+      notify.err(errText(e));
+    } finally {
+      setBatchBusy(false);
     }
   }
 
@@ -2287,6 +2419,76 @@ export default function AccountsPage() {
         </section>
       )}
 
+      {/* 批量操作栏（issue #553）：管理员勾选账号后出现。放在筛选区与列表之间，
+          位置固定，不随滚动跑掉；未选中时不占地方。 */}
+      {isAdmin && accounts && selectedAccounts.length > 0 && (
+        <section className="flex flex-wrap items-center gap-2 rounded-[20px] bg-primary/5 px-3.5 py-2.5 ring-1 ring-primary/20">
+          <span className="mr-auto text-xs font-medium">
+            {t('accounts.batchSelected', {n: selectedAccounts.length})}
+          </span>
+          {selectedFilteredCount < filtered.length && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 rounded-full text-xs"
+              onClick={selectAllFiltered}
+              disabled={batchBusy}
+            >
+              {t('accounts.batchSelectAll', {n: filtered.length})}
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 rounded-full text-xs"
+            onClick={() => void runBatchDisabled(true)}
+            disabled={batchBusy}
+            title={t('accounts.batchDisableTitle')}
+          >
+            <Pause className="h-3.5 w-3.5" />
+            {t('accounts.batchDisable')}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 rounded-full text-xs"
+            onClick={() => void runBatchDisabled(false)}
+            disabled={batchBusy}
+            title={t('accounts.batchEnableTitle')}
+          >
+            <Play className="h-3.5 w-3.5" />
+            {t('accounts.batchEnable')}
+          </Button>
+          <ConfirmDialog
+            title={t('accounts.batchDeleteTitle')}
+            description={t('accounts.batchDeleteDesc', {n: selectedAccounts.length})}
+            confirmText={t('accounts.batchDeleteConfirm', {n: selectedAccounts.length})}
+            destructive
+            onConfirm={runBatchDelete}
+            trigger={
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 rounded-full text-xs text-red-500 hover:text-red-600"
+                disabled={batchBusy}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {t('accounts.batchDelete')}
+              </Button>
+            }
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 rounded-full text-xs"
+            onClick={clearSelection}
+            disabled={batchBusy}
+          >
+            {t('accounts.batchClear')}
+          </Button>
+        </section>
+      )}
+
       {accounts && (
       <section className="overflow-hidden rounded-[20px] bg-muted">
         {/* 手机端：卡片列表。表格 6 列在窄屏需要横向滚动，读一行要来回拖，
@@ -2296,6 +2498,15 @@ export default function AccountsPage() {
             <div key={a.file} className="space-y-2.5 px-3.5 py-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2.5">
+                  {isAdmin && (
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 shrink-0 accent-primary"
+                      aria-label={t('accounts.selectAccountAria')}
+                      checked={selectedUids.has(a.uid)}
+                      onChange={() => toggleSelected(a.uid)}
+                    />
+                  )}
                   {renderAvatar(a)}
                   <div className="min-w-0">
                     <div
@@ -2387,7 +2598,19 @@ export default function AccountsPage() {
         <Table className="table-fixed wb-first-left [&_td]:overflow-hidden">
           <TableHeader>
             <TableRow className="border-b border-border/60 hover:bg-transparent">
-              <TableHead className="w-[15%] pl-4 text-[11px] text-muted-foreground">{t('accounts.colNickname')}</TableHead>
+              {isAdmin && (
+                <TableHead className="w-[32px] pl-3 pr-0">
+                  <input
+                    type="checkbox"
+                    className="h-3.5 w-3.5 accent-primary align-middle"
+                    aria-label={t('accounts.selectPageAria')}
+                    checked={allPageSelected}
+                    ref={(el) => { if (el) el.indeterminate = somePageSelected; }}
+                    onChange={togglePageSelected}
+                  />
+                </TableHead>
+              )}
+              <TableHead className={(isAdmin ? 'pl-1.5' : 'pl-4') + ' w-[15%] text-[11px] text-muted-foreground'}>{t('accounts.colNickname')}</TableHead>
               <TableHead className="w-[7%] text-[11px] text-muted-foreground">{t('accounts.colScheduling')}</TableHead>
               {/* 状态：内容是「正常 / 冷却中 / 手动停用 / 需重新登录」这类 2~5 字徽章。
                   8% 是下限——「需重新登录」五个字加圆角内边距约 80px，再窄就会被
@@ -2417,8 +2640,19 @@ export default function AccountsPage() {
                 className={'border-b border-border/40' + (draggingUid === a.uid
                   ? ' bg-primary/10 outline-2 -outline-offset-2 outline-primary/50' : '')}
               >
+                {isAdmin && (
+                  <TableCell className="pl-3 pr-0">
+                    <input
+                      type="checkbox"
+                      className="h-3.5 w-3.5 accent-primary align-middle"
+                      aria-label={t('accounts.selectAccountAria')}
+                      checked={selectedUids.has(a.uid)}
+                      onChange={() => toggleSelected(a.uid)}
+                    />
+                  </TableCell>
+                )}
                 <TableCell
-                  className={'pl-4' + (isAdmin && sort === 'manual' ? ' cursor-grab' : '')}
+                  className={(isAdmin ? 'pl-1.5' : 'pl-4') + (isAdmin && sort === 'manual' ? ' cursor-grab' : '')}
                   onPointerDown={(e) => handleDragPointerDown(e, a)}
                 >
                   <div className="flex items-center gap-2.5">
