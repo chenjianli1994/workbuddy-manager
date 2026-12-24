@@ -596,7 +596,7 @@
     "restoreDesktopDone": "원래 계정으로 되돌렸습니다",
     "switchDesktop": "WorkBuddy 데스크톱으로 전환",
     "switchDesktopTitle": "WorkBuddy 데스크톱 계정을 전환할까요?",
-    "switchDesktopDesc": "데스크톱의 현재 로그인 계정을 \"{name}\"(으)로 전환합니다.\n데스크톱이 세션을 자동으로 다시 불러옵니다(재시작 불필요). 반영되지 않으면 재시작하세요. 계정 풀에는 영향이 없습니다.",
+    "switchDesktopDesc": "데스크톱의 현재 로그인 계정을 \"{name}\"(으)로 전환하고, 계정 지역에 맞춰 국내판/국제판을 전환합니다(데스크톱 재시작). 계정 풀에는 영향이 없습니다.",
     "switchDesktopConfirm": "전환",
     "switchDesktopDone": "데스크톱 전환 완료",
     "refreshTokens": "전체 Token 갱신",

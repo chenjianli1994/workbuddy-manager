@@ -23,8 +23,15 @@ Docker 部署：容器里的 ~ 是 Linux 路径，看不到宿主的桌面登录
 service 会优先探测容器内挂载点 /host-workbuddy-auth（可用环境变量改）。
 
 CN 版与国际版：
-  cn      auth-id=workbuddy-desktop     配置目录 ~/.workbuddy
-  global  auth-id=workbuddy-desktop-ai  配置目录 ~/.workbuddy-ai
+  历史上 cn / global 是两套产品（workbuddy-desktop / workbuddy-desktop-ai，配置目录
+  ~/.workbuddy / ~/.workbuddy-ai）。但 5.12+ 的 WorkBuddy AI 是「单客户端双区」：
+  同一个 exe、同一个 authentication.id，只靠 product.json 的顶层 endpoint 与
+  CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT 决定登录国内还是国际。
+
+  因此这里会优先探测本机真实安装的客户端（product.json），用它的 authentication.id
+  作为登录态文件名、用它的 config.customUserDataDir 作为配置目录，并在切换账号时
+  一并把 endpoint / 环境变量切到对应区域。探测不到时才退回上面的旧双产品模型
+  （WB_DESKTOP_CLIENT=off 可强制关闭探测，测试用）。
 """
 from __future__ import annotations
 
@@ -38,6 +45,7 @@ import re
 import shutil
 import socket
 import struct
+import subprocess
 import tempfile
 import time
 import urllib.request
@@ -50,8 +58,14 @@ logger = logging.getLogger('workbuddy.desktopswitch')
 
 HOME = Path.home()
 DEFAULT_CDP_PORT = 9351
+INTERNET_ENV_KEY = 'CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT'
 # 容器内挂载点的默认位置：compose 把宿主桌面 auth 目录挂到这里。
 DEFAULT_CONTAINER_AUTH_DIR = Path('/host-workbuddy-auth')
+
+try:  # 仅 Windows 有 winreg
+    import winreg  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - 非 Windows
+    winreg = None  # type: ignore[assignment]
 
 
 def _extension_base_candidates() -> list[Path]:
@@ -102,6 +116,140 @@ PRODUCTS = {
     'global': {'auth_id': 'workbuddy-desktop-ai', 'config': HOME / '.workbuddy-ai'},
 }
 
+# 已探测过的客户端信息（短缓存：面板每次请求都会调 desktop_status）。
+_CLIENT_CACHE: tuple[float, dict | None] = (0.0, None)
+
+
+def _version_key(path: Path) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r'\d+', str(path)))
+
+
+def _product_json_candidates(home: Path) -> list[Path]:
+    """一个安装根下所有可能的 product.json，优先新版本。"""
+    out: list[Path] = []
+    versions = home / 'versions'
+    if versions.is_dir():
+        out.extend(sorted(
+            versions.glob('*/resources/app.asar.unpacked/cli/product.json'),
+            key=_version_key, reverse=True))
+    out.append(home / 'resources/app.asar.unpacked/cli/product.json')
+    return [p for p in out if p.is_file()]
+
+
+def _registry_install_homes() -> list[Path]:
+    """从 Windows 卸载注册表里找 WorkBuddy 的安装根（DisplayIcon 指向 exe）。"""
+    if winreg is None:
+        return []
+    homes: list[Path] = []
+    subkeys = (
+        r'Software\Microsoft\Windows\CurrentVersion\Uninstall',
+        r'Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+    )
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for sub in subkeys:
+            try:
+                with winreg.OpenKey(hive, sub) as root_key:
+                    for i in range(winreg.QueryInfoKey(root_key)[0]):
+                        try:
+                            with winreg.OpenKey(root_key, winreg.EnumKey(root_key, i)) as item:
+                                name = str(winreg.QueryValueEx(item, 'DisplayName')[0])
+                                if 'WorkBuddy' not in name:
+                                    continue
+                                icon = str(winreg.QueryValueEx(item, 'DisplayIcon')[0])
+                                m = re.match(r'^"?([^",]+\.exe)', icon, re.IGNORECASE)
+                                if m:
+                                    homes.append(Path(m.group(1)).parent)
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+    return homes
+
+
+def _profile_from_product_json(product_json: Path) -> dict | None:
+    """把 product.json 归一成单客户端信息；缺关键字段时返回 None。"""
+    try:
+        data = json.loads(product_json.read_text(encoding='utf-8'))
+    except Exception:
+        return None
+    auth = data.get('authentication') or {}
+    auth_id = str(auth.get('id') or '').strip()
+    endpoint = str(data.get('endpoint') or '').strip()
+    if not auth_id or not endpoint:
+        return None
+    # 安装根：<home>/versions/<ver>/resources/... 或 <home>/resources/...
+    parts = product_json.parts
+    home = None
+    for i, part in enumerate(parts):
+        if part.lower() == 'versions' and i + 1 < len(parts):
+            home = Path(*parts[:i])
+            break
+    if home is None:
+        home = product_json.parents[3] if len(product_json.parents) > 3 else product_json.parent
+    exe = ''
+    for name in ('WorkBuddyAI.exe', 'WorkBuddy.exe'):
+        if (home / name).is_file():
+            exe = str(home / name)
+            break
+    cfg = data.get('config') or {}
+    attrs = auth.get('attributes') or {}
+    return {
+        'home': str(home),
+        'product_json': str(product_json),
+        'product_name': str(data.get('productName') or ''),
+        'auth_id': auth_id,
+        'endpoint': endpoint,
+        'internal_domains': [str(x) for x in (attrs.get('internalDomain') or [])],
+        'external_domains': [str(x) for x in (attrs.get('externalDomain') or [])],
+        'config_name': str(cfg.get('customUserDataDir') or data.get('dataFolderName') or '').strip(),
+        'exe': exe,
+    }
+
+
+def client_profile() -> dict | None:
+    """探测本机真实安装的 WorkBuddy 客户端（单客户端双区模型）。
+
+    优先级：WB_DESKTOP_PRODUCT_JSON > WB_DESKTOP_HOME > Windows 卸载注册表 >
+    D:\\workbuddy。探测不到（或 WB_DESKTOP_CLIENT=off）时返回 None，调用方退回
+    旧的双产品模型。
+    """
+    global _CLIENT_CACHE
+    mode = os.environ.get('WB_DESKTOP_CLIENT', '').strip().lower()
+    if mode == 'off':
+        return None
+    now = time.monotonic()
+    if now - _CLIENT_CACHE[0] < 3.0:
+        return _CLIENT_CACHE[1]
+
+    explicit = os.environ.get('WB_DESKTOP_PRODUCT_JSON', '').strip()
+    if explicit:
+        p = Path(explicit).expanduser()
+        profile = _profile_from_product_json(p) if p.is_file() else None
+        _CLIENT_CACHE = (now, profile)
+        return profile
+
+    homes: list[Path] = []
+    raw_home = os.environ.get('WB_DESKTOP_HOME', '').strip()
+    if raw_home:
+        homes.append(Path(raw_home).expanduser())
+    homes.extend(_registry_install_homes())
+    if platform.system() == 'Windows':
+        homes.append(Path('D:/workbuddy'))
+
+    seen: set[str] = set()
+    for home in homes:
+        key = str(home).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        for product_json in _product_json_candidates(home):
+            profile = _profile_from_product_json(product_json)
+            if profile:
+                _CLIENT_CACHE = (now, profile)
+                return profile
+    _CLIENT_CACHE = (now, None)
+    return None
+
 # 桌面 .info 里的敏感字段：继承旧 account 时要剔除，避免把旧号的信息带过去。
 SENSITIVE = {
     'accessToken', 'refreshToken', 'nickname', 'phoneNumber', 'departmentFullName',
@@ -123,7 +271,15 @@ def auth_dir() -> Path:
 def config_dir(product: str) -> Path:
     raw = os.environ.get('WB_DESKTOP_CONFIG_DIR', '').strip()
     base = Path(raw).expanduser() if raw else HOME
+    profile = client_profile()
+    if profile:
+        return base / (profile['config_name'] or '.workbuddy')
     return base / ('.workbuddy' if product == 'cn' else '.workbuddy-ai')
+
+
+def _auth_id(product: str) -> str:
+    profile = client_profile()
+    return profile['auth_id'] if profile else PRODUCTS[product]['auth_id']
 
 
 def auth_paths(product: str) -> list[Path]:
@@ -135,7 +291,7 @@ def auth_paths(product: str) -> list[Path]:
 
     顺序：新路径优先（当前生效），老路径随后（兼容 5.9–5.13.0）。
     """
-    auth_id = PRODUCTS[product]['auth_id']
+    auth_id = _auth_id(product)
     out: list[Path] = []
     # 新路径（5.13.1+）：配置目录/auth/<auth-id>.info
     new = config_dir(product) / 'auth' / (auth_id + '.info')
@@ -287,6 +443,26 @@ def _atomic_write(path: Path, obj: dict) -> None:
             os.unlink(tmp)
 
 
+def _atomic_text(path: Path, text: str) -> None:
+    """原子替换文本文件（用于 product.json，保留权限）。"""
+    original = path.stat() if path.exists() else None
+    mode = (original.st_mode & 0o777) if original else 0o600
+    fd, tmp = tempfile.mkstemp(prefix=f'.{path.name}.', suffix='.tmp', dir=str(path.parent))
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.chmod(tmp, mode)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
 def _remove_logout_marker(auth_path: Path) -> None:
     marker = Path(str(auth_path) + '.logged-out')
     if marker.exists():
@@ -320,6 +496,135 @@ def _update_snapshot(product: str, session: dict) -> None:
         'savedAt': int(time.time() * 1000),
     }
     _atomic_write(p, {'primary': primary})
+
+
+def _current_env() -> str:
+    """当前用户环境变量里的国际/国内标记（User 级优先，其次进程环境）。"""
+    if winreg is not None:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, 'Environment') as key:
+                return str(winreg.QueryValueEx(key, INTERNET_ENV_KEY)[0])
+        except OSError:
+            pass
+    return os.environ.get(INTERNET_ENV_KEY, '')
+
+
+def _set_env(value: str) -> None:
+    """把国际/国内标记写进当前进程与 HKCU\\Environment（下次启动生效）。"""
+    os.environ[INTERNET_ENV_KEY] = value
+    if winreg is None or os.environ.get('WB_DESKTOP_ENV_WRITE', '1').strip() == '0':
+        return
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, 'Environment', 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, INTERNET_ENV_KEY, 0, winreg.REG_SZ, value)
+    except OSError as e:  # 权限不足不阻断切换，只记录
+        logger.warning('写入用户环境变量失败：%s=%s (%s)', INTERNET_ENV_KEY, value, e)
+
+
+def _region_endpoint(product: str, profile: dict) -> str:
+    """按 product 求目标 endpoint：国内 copilot.tencent.com，国际保留当前外网域名。"""
+    current = str(profile.get('endpoint') or '')
+    if product == 'cn':
+        for domain in profile.get('internal_domains') or []:
+            if domain.strip().lower() == 'copilot.tencent.com':
+                return 'https://copilot.tencent.com'
+        return 'https://copilot.tencent.com'
+    externals = profile.get('external_domains') or []
+    if any(current.lower() == ('https://' + d.lower()) for d in externals):
+        return current
+    for domain in externals:
+        if domain.lower() == 'www.workbuddy.ai':
+            return 'https://www.workbuddy.ai'
+    for domain in externals:
+        if domain.lower() == 'www.codebuddy.ai':
+            return 'https://www.codebuddy.ai'
+    return ('https://' + externals[0]) if externals else current
+
+
+def apply_region(product: str) -> dict:
+    """切换桌面端区域：改写 product.json 顶层 endpoint + 用户环境变量。
+
+    只在探测到真实客户端时生效。product.json 首次改写前留一份 .wbmgr-backup，
+    便于回滚。返回 {'switched','endpoint','env','product_json'}。
+    """
+    profile = client_profile()
+    if not profile:
+        return {'switched': False, 'reason': '未检测到 WorkBuddy 桌面端安装'}
+    target = _region_endpoint(product, profile)
+    product_json = Path(profile['product_json'])
+    before = str(profile.get('endpoint') or '')
+    if before != target:
+        try:
+            raw = product_json.read_text(encoding='utf-8')
+        except OSError as e:
+            raise DesktopSwitchError(f'读取 product.json 失败：{e}') from e
+        backup = Path(str(product_json) + '.wbmgr-backup')
+        if not backup.exists():
+            try:
+                shutil.copy2(product_json, backup)
+            except OSError:
+                pass
+        new_raw = re.sub(
+            r'("endpoint"\s*:\s*")https?://[^"]+(")',
+            lambda m: m.group(1) + target + m.group(2),
+            raw, count=1)
+        try:
+            json.loads(new_raw)
+        except Exception as e:
+            raise DesktopSwitchError(f'改写 product.json 后 JSON 非法：{e}') from e
+        try:
+            _atomic_text(product_json, new_raw)
+        except OSError as e:
+            raise DesktopSwitchError(f'写入 product.json 失败：{e}') from e
+        profile['endpoint'] = target
+    env = 'internal' if product == 'cn' else 'external'
+    _set_env(env)
+    return {
+        'switched': True,
+        'endpoint_before': before,
+        'endpoint': target,
+        'env': env,
+        'product_json': str(product_json),
+    }
+
+
+def _ps_single_quote(value: str) -> str:
+    return value.replace("'", "''")
+
+
+def _restart_client(profile: dict, product: str) -> tuple[bool, str]:
+    """按安装根精确停掉 WorkBuddy 进程，再用 WMI 脱离当前进程树启动。
+
+    只匹配 ExecutablePath 在安装根下的进程，避免误杀其它 Electron 应用。
+    """
+    if platform.system() != 'Windows':
+        return False, '非 Windows，需手动重启'
+    home = str(profile.get('home') or '')
+    exe = str(profile.get('exe') or '')
+    if not exe or not Path(exe).is_file():
+        return False, '未找到客户端启动程序'
+    env = 'internal' if product == 'cn' else 'external'
+    script = (
+        "$ErrorActionPreference='SilentlyContinue'; "
+        "$wbHome='" + _ps_single_quote(home) + "'; "
+        "$wbExe='" + _ps_single_quote(exe) + "'; "
+        "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and "
+        "$_.ExecutablePath.StartsWith($wbHome,[StringComparison]::OrdinalIgnoreCase) } | "
+        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; "
+        "Start-Sleep -Seconds 2; "
+        "$cmd='cmd /c \"set " + INTERNET_ENV_KEY + "=" + env + "&& start \"\" \"' + $wbExe + '\"\"\"'; "
+        "$r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments "
+        "@{CommandLine=$cmd;CurrentDirectory='C:\\Windows\\System32'}; "
+        "if($r.ReturnValue -ne 0){exit 1}"
+    )
+    try:
+        proc = subprocess.run(
+            ['powershell', '-NoProfile', '-NonInteractive', '-Command', script],
+            capture_output=True, text=True, timeout=40,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        return proc.returncode == 0, (proc.stderr or '').strip()
+    except Exception as e:
+        return False, str(e)
 
 
 def _cdp_targets(port: int) -> list[dict]:
@@ -481,12 +786,22 @@ def desktop_status() -> dict:
             'restore_uid': backup.get('uid', ''),
             'restore_nickname': backup.get('nickname', ''),
         }
+    profile = client_profile()
     return {
         'mounted': mounted,
         'writable': writable,
         'auth_dir': str(d),
         'hint': hint,
         'products': products,
+        'client': ({
+            'product_name': profile.get('product_name', ''),
+            'auth_id': profile.get('auth_id', ''),
+            'endpoint': profile.get('endpoint', ''),
+            'home': profile.get('home', ''),
+            'product_json': profile.get('product_json', ''),
+            'exe': profile.get('exe', ''),
+        } if profile else None),
+        'current_region_env': _current_env(),
     }
 
 
@@ -514,6 +829,10 @@ def switch_account(raw_account: dict, *, product: str | None = None,
     writable, detail = check_writable()
     if not writable:
         raise DesktopSwitchError(f'桌面登录态不可写，禁止切换：{detail}')
+
+    # 单客户端双区：先把客户端切到账号所属区域（product.json endpoint + env）。
+    profile = client_profile()
+    region = apply_region(chosen) if profile else {'switched': False}
 
     # 优先从新路径读旧会话（5.13.1+ 生效），读不到再退回老路径；
     # 备份 / 继承字段都基于这个"真实生效"的会话。
@@ -568,20 +887,37 @@ def switch_account(raw_account: dict, *, product: str | None = None,
         pass
 
     reloaded = _cdp_reload(cdp_port()) if do_reload else False
+    restarted = False
+    restart_error = ''
+    if do_reload and not reloaded and profile:
+        restarted, restart_error = _restart_client(profile, chosen)
     name = account['account'].get('nickname') or uid
     # WorkBuddy 5.13+ 已迁移到 ~/.workbuddy/auth，但它对外部文件变更的 fs.watch
     # 在容器挂载卷上常常不触发，且默认没有开 CDP 端口。写文件是可靠的，但若没有
     # CDP reload 成功，必须明确告诉用户重启桌面端才会真正切换 —— 不能让界面显示
     # 「已切换」而用户桌面上还是旧账号（那是此前验收里最困惑的一点）。
-    suffix = '，桌面端已自动重载' if reloaded else '，请重启 WorkBuddy 桌面端后生效'
+    suffix = ('，桌面端已自动重载' if reloaded
+              else ('，桌面端已重启生效' if restarted
+                    else '，请重启 WorkBuddy 桌面端后生效'))
     return {
         'uid': uid,
         'product': chosen,
         'auth_file': written[0],
         'auth_files': written,
         'reload_triggered': reloaded,
+        'restarted': restarted,
+        'restart_error': restart_error,
+        'client': ({
+            'product_name': profile.get('product_name', ''),
+            'auth_id': profile.get('auth_id', ''),
+            'endpoint': profile.get('endpoint', ''),
+            'home': profile.get('home', ''),
+            'product_json': profile.get('product_json', ''),
+            'exe': profile.get('exe', ''),
+        } if profile else None),
+        'region': region,
         'message': f'已切换到 {name}（{chosen}）{suffix}',
-        'need_restart': not reloaded,
+        'need_restart': not (reloaded or restarted),
     }
 
 
@@ -597,6 +933,9 @@ def restore_account(product: str, *, do_reload: bool = True) -> dict:
     writable, detail = check_writable()
     if not writable:
         raise DesktopSwitchError(f'桌面登录态不可写，禁止切回：{detail}')
+    profile = client_profile()
+    if profile:
+        apply_region(product)
     try:
         backup = json.loads(rp.read_text(encoding='utf-8'))
     except Exception as e:
@@ -629,6 +968,9 @@ def restore_account(product: str, *, do_reload: bool = True) -> dict:
         except Exception:
             pass
     reloaded = _cdp_reload(cdp_port()) if do_reload else False
+    restarted = False
+    if do_reload and not reloaded and profile:
+        restarted, _ = _restart_client(profile, product)
     # nickname 可能是 WorkBuddy 的加密信封（{$wbEncrypted:1,...}），直接显示会很难看；
     # 只显示纯文本昵称，加密时用 uid 兜底。
     nick = backup.get('nickname') or ''
@@ -638,6 +980,9 @@ def restore_account(product: str, *, do_reload: bool = True) -> dict:
         'uid': prev_uid,
         'product': product,
         'reload_triggered': reloaded,
-        'message': f'已切回 {nick}' + ('，桌面端已自动重载' if reloaded else '，请重启 WorkBuddy 桌面端后生效'),
-        'need_restart': not reloaded,
+        'restarted': restarted,
+        'message': f'已切回 {nick}' + ('，桌面端已自动重载' if reloaded
+                                        else ('，桌面端已重启生效' if restarted
+                                              else '，请重启 WorkBuddy 桌面端后生效')),
+        'need_restart': not (reloaded or restarted),
     }

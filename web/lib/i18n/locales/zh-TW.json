@@ -596,7 +596,7 @@
     "restoreDesktopDone": "已切回原帳號",
     "switchDesktop": "切換到 WorkBuddy 桌面端",
     "switchDesktopTitle": "切換 WorkBuddy 桌面端登入帳號？",
-    "switchDesktopDesc": "將把桌面端目前登入的帳號切換為「{name}」。\n桌面 App 會自動重新載入工作階段（無需退出）；若未生效請重新啟動桌面端。此操作只改桌面登入狀態，不影響本帳號池。",
+    "switchDesktopDesc": "將把桌面端目前登入的帳號切換為「{name}」，並依帳號所屬區域自動切換國內/國際版（會重新啟動桌面端）。此操作只改桌面登入狀態，不影響本帳號池。",
     "switchDesktopConfirm": "確認切換",
     "switchDesktopDone": "桌面端已切換",
     "refreshTokens": "一鍵重新整理 Token",

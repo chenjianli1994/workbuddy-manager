@@ -623,7 +623,7 @@
     "restoreDesktopDone": "Switched back to the original account",
     "switchDesktop": "Switch in WorkBuddy desktop",
     "switchDesktopTitle": "Switch the WorkBuddy desktop account?",
-    "switchDesktopDesc": "This switches the desktop app’s current login to \"{name}\".\nThe desktop app reloads the session automatically (no restart needed); restart it if the change does not appear. Only the desktop login state changes; this account pool is untouched.",
+    "switchDesktopDesc": "This switches the desktop app’s current login to \"{name}\", switches the client between CN/global mode to match the account, and restarts the desktop app. Only the desktop login state changes; this account pool is untouched.",
     "switchDesktopConfirm": "Switch now",
     "switchDesktopDone": "Desktop switched",
     "refreshTokens": "Refresh all tokens",

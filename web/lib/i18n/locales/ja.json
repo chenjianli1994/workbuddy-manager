@@ -596,7 +596,7 @@
     "restoreDesktopDone": "元のアカウントに戻しました",
     "switchDesktop": "WorkBuddy デスクトップに切り替え",
     "switchDesktopTitle": "WorkBuddy デスクトップのアカウントを切り替えますか？",
-    "switchDesktopDesc": "デスクトップの現在のログインを「{name}」に切り替えます。\nデスクトップは自動でセッションを再読み込みします（再起動不要）。反映されない場合は再起動してください。アカウントプールには影響しません。",
+    "switchDesktopDesc": "デスクトップの現在のログインを「{name}」に切り替え、アカウントの地域に合わせて国内版/国際版を切り替えます（デスクトップを再起動します）。アカウントプールには影響しません。",
     "switchDesktopConfirm": "切り替える",
     "switchDesktopDone": "デスクトップを切り替えました",
     "refreshTokens": "全トークン更新",

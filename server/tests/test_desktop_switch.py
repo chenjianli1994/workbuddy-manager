@@ -44,6 +44,7 @@ class DesktopSwitchTest(unittest.TestCase):
             'WB_DESKTOP_AUTH_DIR': str(self.root),
             'WB_DESKTOP_CONFIG_DIR': str(self.root),
             'WB_DESKTOP_CDP_PORT': '59999',
+            'WB_DESKTOP_CLIENT': 'off',
         }
         self._old = {k: os.environ.get(k) for k in self.env}
         for k, v in self.env.items():
@@ -118,10 +119,12 @@ class DesktopSwitchPlatformPathTest(unittest.TestCase):
 
     def _reset_env(self) -> None:
         for k in ('WB_DESKTOP_AUTH_DIR', 'WB_DESKTOP_CONFIG_DIR', 'WB_DESKTOP_CDP_PORT',
-                  'WB_DESKTOP_MOUNT_DIR', 'LOCALAPPDATA', 'APPDATA'):
+                  'WB_DESKTOP_MOUNT_DIR', 'LOCALAPPDATA', 'APPDATA',
+                  'WB_DESKTOP_CLIENT', 'WB_DESKTOP_PRODUCT_JSON'):
             if k in os.environ:
                 self.addCleanup(os.environ.__setitem__, k, os.environ[k])
                 os.environ.pop(k, None)
+        os.environ['WB_DESKTOP_CLIENT'] = 'off'
 
     def test_macos_path(self) -> None:
         self._reset_env()
@@ -326,6 +329,7 @@ class DesktopSwitchApiTest(unittest.TestCase):
             'WB_DESKTOP_AUTH_DIR': str(self.desktop_dir),
             'WB_DESKTOP_CONFIG_DIR': str(self.root),
             'WB_DESKTOP_CDP_PORT': '59999',
+            'WB_DESKTOP_CLIENT': 'off',
         }
         self._old = {k: os.environ.get(k) for k in self.env}
         for k, v in self.env.items():
@@ -379,6 +383,100 @@ class DesktopSwitchApiTest(unittest.TestCase):
         resp = self.client.post('/api/accounts/workbuddy-uid-1.json/switch-desktop',
                                 json={'product': 'mars'})
         self.assertEqual(resp.status_code, 400)
+
+
+class DesktopSwitchSingleClientTest(unittest.TestCase):
+    """5.12+ 单客户端双区：用客户端自己的 auth_id，并随账号切 endpoint / env。"""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.home = self.root / 'workbuddy'
+        self.product_json = (
+            self.home / 'versions/5.12.5/resources/app.asar.unpacked/cli/product.json')
+        self.product_json.parent.mkdir(parents=True)
+        self.product_json.write_text(json.dumps({
+            'productName': 'WorkBuddy AI',
+            'endpoint': 'https://www.workbuddy.ai',
+            'authentication': {
+                'id': 'workbuddy-desktop-ai',
+                'attributes': {
+                    'internalDomain': ['copilot.tencent.com', 'www.codebuddy.cn'],
+                    'externalDomain': ['www.codebuddy.ai', 'www.workbuddy.ai'],
+                },
+            },
+            'config': {'customUserDataDir': '.workbuddy-ai'},
+            'dataFolderName': '.workbuddy-ai',
+        }, ensure_ascii=False), encoding='utf-8')
+        (self.home / 'WorkBuddyAI.exe').write_text('', encoding='utf-8')
+        self.auth_dir = self.root / 'auth'
+        self.auth_dir.mkdir()
+        self.config_root = self.root / 'cfg'
+        (self.config_root / '.workbuddy-ai' / 'auth').mkdir(parents=True)
+        self.env = {
+            'WB_DESKTOP_PRODUCT_JSON': str(self.product_json),
+            'WB_DESKTOP_AUTH_DIR': str(self.auth_dir),
+            'WB_DESKTOP_CONFIG_DIR': str(self.config_root),
+            'WB_DESKTOP_CDP_PORT': '59999',
+            'WB_DESKTOP_CLIENT': 'auto',
+            'WB_DESKTOP_ENV_WRITE': '0',
+        }
+        self._old = {k: os.environ.get(k) for k in self.env}
+        for k, v in self.env.items():
+            os.environ[k] = v
+        desktopswitch._CLIENT_CACHE = (0.0, None)
+
+    def tearDown(self) -> None:
+        for k, v in self._old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        desktopswitch._CLIENT_CACHE = (0.0, None)
+        self.tmp.cleanup()
+
+    def test_cn_switch_uses_client_auth_id_and_cn_endpoint(self) -> None:
+        result = desktopswitch.switch_account(_account('cn'), do_reload=False)
+        self.assertEqual(result['product'], 'cn')
+        self.assertEqual(result['client']['auth_id'], 'workbuddy-desktop-ai')
+        written = self.config_root / '.workbuddy-ai' / 'auth' / 'workbuddy-desktop-ai.info'
+        legacy = self.auth_dir / 'workbuddy-desktop-ai.info'
+        self.assertTrue(written.is_file(), '新路径未按客户端 auth id 写入')
+        self.assertTrue(legacy.is_file(), '旧路径未按客户端 auth id 写入')
+        data = json.loads(self.product_json.read_text(encoding='utf-8'))
+        self.assertEqual(data['endpoint'], 'https://copilot.tencent.com')
+        self.assertEqual(os.environ[desktopswitch.INTERNET_ENV_KEY], 'internal')
+
+    def test_global_switch_restores_global_endpoint(self) -> None:
+        desktopswitch.switch_account(_account('cn'), do_reload=False)
+        result = desktopswitch.switch_account(_account('global'), do_reload=False)
+        self.assertEqual(result['product'], 'global')
+        data = json.loads(self.product_json.read_text(encoding='utf-8'))
+        self.assertEqual(data['endpoint'], 'https://www.workbuddy.ai')
+        self.assertEqual(os.environ[desktopswitch.INTERNET_ENV_KEY], 'external')
+        self.assertEqual(result['client']['product_name'], 'WorkBuddy AI')
+
+    def test_status_exposes_client(self) -> None:
+        status = desktopswitch.desktop_status()
+        self.assertIsNotNone(status['client'])
+        self.assertEqual(status['client']['auth_id'], 'workbuddy-desktop-ai')
+        self.assertEqual(status['client']['product_name'], 'WorkBuddy AI')
+
+    def test_restart_script_avoids_reserved_home_variable(self) -> None:
+        """PowerShell 的 $HOME 是只读自动变量，脚本必须用 $wbHome。"""
+        from unittest import mock
+
+        profile = desktopswitch.client_profile()
+        self.assertIsNotNone(profile)
+        fake = mock.Mock(returncode=0, stderr='', stdout='')
+        with mock.patch.object(desktopswitch.subprocess, 'run', return_value=fake) as run:
+            ok, err = desktopswitch._restart_client(profile, 'cn')
+        self.assertTrue(ok, err)
+        script = run.call_args[0][0][-1]
+        self.assertIn('$wbHome=', script)
+        self.assertIn('$wbExe=', script)
+        self.assertNotIn('$home=', script)
+        self.assertIn('CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT=internal', script)
 
 
 if __name__ == '__main__':

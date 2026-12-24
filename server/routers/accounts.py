@@ -593,9 +593,11 @@ async def account_switch_desktop(
 ) -> dict:
     """把该账号切换到 WorkBuddy 桌面端登录态（顶掉桌面端当前登录的账号）。
 
-    与账号池无关：改的是桌面端 ~/.workbuddy 的登录会话文件，让桌面 App 通过
-    fs.watch 自动重载到这个账号。账号文件一个字节都不改，所以不动本端缓存、
-    也不重载上游容器；桌面端的刷新走 CDP（端口 WB_DESKTOP_CDP_PORT，默认 9351）。
+    写桌面端真实读取的 .info 会话文件（5.12+ 单客户端双区会按 product.json 的
+    authentication.id 自动识别文件名），同时按账号所属区域切换 product.json 的
+    endpoint 与 CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT。账号文件一个字节都不改，
+    不动本端缓存、也不重载上游容器；桌面端优先走 CDP 重载，无 CDP 时按安装根
+    精确重启客户端。
 
     这是高危操作（会覆盖真人正在用的桌面登录态），因此要求会话管理员、
     禁止 API Token 调用（安全理由同导出 / 导入）。
